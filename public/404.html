@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Jigsaroo</title>
+    <script>
+      // GitHub Pages SPA fallback.
+      // Deep links like /jigsaroo/setup/classic don't exist as files on
+      // Pages, so this 404 page remembers the requested URL and bounces back
+      // to index.html, where main.jsx restores the route.
+      ;(function () {
+        var redirect = sessionStorage.getItem('jigsaroo:redirect')
+        if (redirect) {
+          sessionStorage.removeItem('jigsaroo:redirect')
+          location.replace(redirect)
+          return
+        }
+        sessionStorage.setItem(
+          'jigsaroo:redirect',
+          location.pathname + location.search + location.hash,
+        )
+        location.replace('/jigsaroo/')
+      })()
+    </script>
+  </head>
+  <body></body>
+</html>
