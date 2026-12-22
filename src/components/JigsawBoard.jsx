@@ -41,7 +41,11 @@ export default function JigsawBoard({
   onComplete = () => {},
   onRestartRequest = () => {},
 }) {
-  const shape = config.shape ?? 'Irregular'
+  // The board has the final word on shape: a game's fixed shape (Classic
+  // Jigsaw is always interlocking) beats anything from the config, so a stale
+  // config or preference can never square it. Otherwise the config's explicit
+  // choice wins, falling back to the classic tabbed silhouette.
+  const shape = game.fixedShape ?? config.shape ?? 'Regular'
   // Rotation is enabled by default; a game configures it off from setup by
   // sending `rotate: false`.
   const allowRotation = config.rotate !== false
@@ -505,7 +509,7 @@ export default function JigsawBoard({
       layerRef.current = layer
 
       const tabs = buildTabs(cols, rows, seed)
-      const sliced = slicePieces(master, { cols, rows, tabs, cell, shape })
+      const sliced = slicePieces(master, { cols, rows, tabs, cell, shape, seed })
 
       const pieces = sliced.map((s, idx) => ({
         el: s.canvas,

@@ -16,6 +16,11 @@ upload your own photos and delete ones you no longer want. Pictures are stored
 locally in the browser (localStorage), with a few built-in procedurally
 generated defaults always available.
 
+The **Settings** page also holds a **Piece Shape** preference: **Regular**
+uses the classic interlocking jigsaw shape, while **Square** uses plain
+squares. A **Square** preference preselects **Rectangle** for Special Pieces;
+Classic Jigsaw always uses interlocking pieces.
+
 ## Playing
 
 While solving, you can organise loose pieces into **sorting trays** below the

@@ -2,16 +2,25 @@ import { useState } from 'react'
 import OptionPicker, { CUSTOM } from './OptionPicker.jsx'
 import TogglePicker from './TogglePicker.jsx'
 import ImagePicker, { RANDOM_IMAGE } from './ImagePicker.jsx'
+import { SETTING_TO_GAME_SHAPE } from '../data/settings.js'
+import { useSettings } from '../state/SettingsContext.jsx'
 
-function buildInitialValues(fields) {
+function buildInitialValues(fields, shapePref) {
   return fields.reduce((acc, field) => {
     if (field.type === 'toggle') {
       acc[field.key] = field.default ?? false
     } else if (field.type === 'image') {
       acc[field.key] = { kind: RANDOM_IMAGE }
     } else {
+      // Shape fields start from the global piece-shape preference when it is
+      // one of their options; every other field uses its first option.
+      const preferred = SETTING_TO_GAME_SHAPE[shapePref]
+      const kind =
+        preferred && field.options.some((option) => String(option) === preferred)
+          ? preferred
+          : String(field.options[0])
       acc[field.key] = {
-        kind: String(field.options[0]),
+        kind,
         custom: field.allowCustom ? String(field.defaultCustom ?? '') : '',
       }
     }
@@ -54,7 +63,8 @@ function parseField(field, state) {
 }
 
 export default function SetupForm({ game, onSubmit }) {
-  const [values, setValues] = useState(() => buildInitialValues(game.fields))
+  const { shape: shapePref } = useSettings()
+  const [values, setValues] = useState(() => buildInitialValues(game.fields, shapePref))
 
   const results = game.fields.map((field) => ({
     field,

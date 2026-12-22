@@ -3,6 +3,7 @@ import { Link, useLocation, useParams } from 'react-router-dom'
 import { getGameById } from '../data/games.js'
 import { getImageById } from '../data/images.js'
 import JigsawBoard from '../components/JigsawBoard.jsx'
+import { useSettings } from '../state/SettingsContext.jsx'
 
 function formatTime(totalSeconds) {
   const minutes = Math.floor(totalSeconds / 60)
@@ -15,6 +16,7 @@ export default function PlayPage() {
   const location = useLocation()
   const game = getGameById(gameId)
   const config = location.state?.config ?? null
+  const { shape: defaultShape } = useSettings()
 
   const timerMinutes = config?.timer ?? 5
   const [secondsLeft, setSecondsLeft] = useState(timerMinutes * 60)
@@ -54,6 +56,12 @@ export default function PlayPage() {
       </div>
     )
   }
+
+  // A game's fixed shape (Classic Jigsaw is always interlocking) beats anything
+  // in the config or in settings, so a stale config can never square it. For
+  // other games an explicit per-game choice wins, then the settings preference
+  // supplies the default.
+  const shape = game.fixedShape ?? config.shape ?? defaultShape
 
   const timeIsUp = secondsLeft <= 0
 
@@ -103,12 +111,10 @@ export default function PlayPage() {
               <dd>{config.rotate ? 'On' : 'Off'}</dd>
             </div>
           )}
-          {config.shape && (
-            <div className="summary-chip">
-              <dt>Shape</dt>
-              <dd>{config.shape}</dd>
-            </div>
-          )}
+          <div className="summary-chip">
+            <dt>Shape</dt>
+            <dd>{shape}</dd>
+          </div>
           <div className="summary-chip">
             <dt>Image</dt>
             <dd>{config.image && config.image !== 'random' ? getImageById(config.image)?.name ?? 'Random' : 'Random'}</dd>
@@ -135,7 +141,7 @@ export default function PlayPage() {
         <JigsawBoard
           key={`${game.id}:${gameKey}`}
           game={game}
-          config={config}
+          config={{ ...config, shape }}
           frozen={timeIsUp}
           completeInfo={result}
           onFirstMove={startTimerIfNeeded}

@@ -41,7 +41,7 @@ const checks = [
   {
     name: 'settings',
     entry: '/settings',
-    must: ['Settings', 'Image Library', 'Add picture', 'Sunset', 'Dusk Peaks', 'Aurora Dusk'],
+    must: ['Settings', 'Piece Shape', 'Regular', 'Square', 'Image Library', 'Add picture', 'Sunset', 'Dusk Peaks', 'Aurora Dusk'],
   },
   {
     name: 'play classic',
@@ -49,7 +49,7 @@ const checks = [
       pathname: '/play/classic',
       state: { config: { pieces: 50, timer: 10, rotate: true } },
     },
-    must: ['Classic Jigsaw', 'Pieces', '50', 'Rotation', 'On', 'Timer', '10 min', '10:00', 'board'],
+    must: ['Classic Jigsaw', 'Pieces', '50', 'Rotation', 'On', 'Timer', '10 min', '10:00', 'board', 'Shape', 'Regular'],
   },
   {
     name: 'play special',
@@ -121,6 +121,7 @@ assert(
   'rotation toggle present, default-on',
 )
 assert(typeof SetupForm === 'function', 'SetupForm renders as component')
+assert(classic.fixedShape === 'Regular', 'classic jigsaw is fixed to interlocking shape')
 
 // Image library contract.
 const { getImageById, getImages } = await vite.ssrLoadModule('/src/data/images.js')
@@ -128,6 +129,33 @@ const builtins = getImages().filter((image) => image.kind === 'generated')
 assert(builtins.length >= 3, 'built-in images are always available')
 assert(getImageById('gen-1')?.name === 'Sunset', 'image lookup by id')
 assert(getImageById('missing-id') == null, 'unknown image id resolves to null')
+
+// App settings contract (SSR-safe — there is no localStorage in Node).
+const settings = await vite.ssrLoadModule('/src/data/settings.js')
+const setting = (cond, msg) => {
+  if (!cond) {
+    failed += 1
+    console.log(`FAIL  settings — ${msg}`)
+  } else {
+    console.log(`PASS  settings — ${msg}`)
+  }
+}
+setting(settings.getShape() === 'Regular', 'default shape is Regular')
+setting(String(settings.SHAPES) === 'Regular,Square', 'shape options are Regular and Square')
+setting(settings.setShape('Square') === undefined, 'setShape is callable without localStorage')
+setting(settings.getShape() === 'Regular', 'setShape is a no-op without localStorage')
+setting(
+  settings.SETTING_TO_GAME_SHAPE.Square === 'Rectangle' &&
+    settings.SETTING_TO_GAME_SHAPE.Regular === undefined,
+  'preference only maps a matching shape name',
+)
+
+// A preference only primes a picker when its name matches an option, so with
+// the default Regular preference Special Pieces keeps its own default.
+assert(
+  render('/setup/special').includes('option-picker__option is-selected">Rectangle'),
+  'Special Pieces keeps its own default shape without a matching preference',
+)
 
 // Jigsaw engine contract.
 const jigsaw = await vite.ssrLoadModule('/src/games/jigsaw.js')
@@ -171,6 +199,277 @@ engine(leftPiece.pad === 38, 'piece pad matches padFrac')
 // Adjacent pieces must share the same edge sign so they interlock.
 engine(Math.sign(tabs.horizontal[2][4]) !== 0, 'interior edges are never flat')
 engine(leftPiece.cmds.length === rightPiece.cmds.length, 'neighbours draw equal geometry')
+// Interlocking pieces are actually drawn with curves, not straight squares.
+// Every curve segment must carry full bezier control points: a missing x1/y1
+// turns into NaN in bezierCurveTo, which the canvas drops — flattening every
+// tab back into a straight edge.
+const tabbed = jigsaw.buildPiecePath(100, tabs, { c: 4, r: 2, cols: 10, rows: 6 })
+const curveSegs = tabbed.cmds.filter((seg) => seg.op === 'C')
+engine(curveSegs.length > 0, 'interlocking pieces are drawn with tab curves')
+engine(
+  curveSegs.every((seg) =>
+    ['x1', 'y1', 'x2', 'y2', 'x', 'y'].every((key) => Number.isFinite(seg[key])),
+  ),
+  'curve segments carry full bezier control points',
+)
+// An interior piece with outward tabs on all four sides must bulge past its
+// cell rect in every direction; if curves were dropped it would stay square.
+// Horizontal [row][col] and vertical [row][col] signs are chosen so piece
+// (1,1) in this 3x3 grid has a tab on its top, right, bottom and left.
+const starTabs = {
+  horizontal: [[1, 1], [-1, 1], [1, 1]],
+  vertical: [[1, -1, 1], [1, 1, 1]],
+}
+const bulged = jigsaw.buildPiecePath(100, starTabs, { c: 1, r: 1, cols: 3, rows: 3 })
+const bulgeXs = bulged.cmds.flatMap((seg) =>
+  seg.op === 'C' ? [seg.x1, seg.x2, seg.x] : [seg.x],
+)
+const bulgeYs = bulged.cmds.flatMap((seg) =>
+  seg.op === 'C' ? [seg.y1, seg.y2, seg.y] : [seg.y],
+)
+engine(
+  Math.min(...bulgeXs) < bulged.pad &&
+    Math.max(...bulgeXs) > bulged.pad + 100 &&
+    Math.min(...bulgeYs) < bulged.pad &&
+    Math.max(...bulgeYs) > bulged.pad + 100,
+  'tabbed pieces protrude beyond the cell rect',
+)
+
+// Neighbours share each edge with opposite local signs, so one piece's tab
+// is the other's blank instead of both knobs facing each other.
+const anchor = { c: 4, r: 2, cols: 10, rows: 6 }
+engine(
+  jigsaw.edgeSign(tabs, anchor, 'right') === -jigsaw.edgeSign(tabs, { ...anchor, c: 5 }, 'left'),
+  'horizontal neighbours get opposite edge signs',
+)
+engine(
+  jigsaw.edgeSign(tabs, anchor, 'bottom') === -jigsaw.edgeSign(tabs, { ...anchor, r: 3 }, 'top'),
+  'vertical neighbours get opposite edge signs',
+)
+
+// ...and their shared boundary coincides in world space: a protruding tab on
+// one piece lands exactly where its neighbour has a concave blank.
+function splitEdges(piece, cell) {
+  const { cmds, pad } = piece
+  const corners = [
+    [pad + cell, pad],
+    [pad + cell, pad + cell],
+    [pad, pad + cell],
+    [pad, pad],
+  ]
+  const edges = []
+  let current = []
+  let next = 0
+  for (let i = 1; i < cmds.length && next < corners.length; i += 1) {
+    current.push(cmds[i])
+    const [cx, cy] = corners[next]
+    if (Math.abs(cmds[i].x - cx) < 1e-6 && Math.abs(cmds[i].y - cy) < 1e-6) {
+      edges.push(current)
+      current = []
+      next += 1
+    }
+  }
+  return edges
+}
+const worldTabs = {
+  horizontal: Array.from({ length: 3 }, () => [1, 1]),
+  vertical: Array.from({ length: 2 }, () => [1, 1, 1]),
+}
+const pieceA = jigsaw.buildPiecePath(100, worldTabs, { c: 0, r: 0, cols: 3, rows: 3 })
+const pieceB = jigsaw.buildPiecePath(100, worldTabs, { c: 1, r: 0, cols: 3, rows: 3 })
+const worldPoints = (edge, ox, oy, start) =>
+  [
+    // An edge's first command starts from its corner rather than ending on it.
+    [start[0] + ox, start[1] + oy],
+    ...edge.flatMap((seg) =>
+      seg.op === 'C'
+        ? [
+            [seg.x1 + ox, seg.y1 + oy],
+            [seg.x2 + ox, seg.y2 + oy],
+            [seg.x + ox, seg.y + oy],
+          ]
+        : [[seg.x + ox, seg.y + oy]],
+    ),
+  ]
+    .map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`)
+    .sort()
+const sharedA = worldPoints(
+  splitEdges(pieceA, 100)[1],
+  -pieceA.pad,
+  -pieceA.pad,
+  [pieceA.pad + 100, pieceA.pad],
+)
+const sharedB = worldPoints(
+  splitEdges(pieceB, 100)[3],
+  100 - pieceB.pad,
+  -pieceB.pad,
+  [pieceB.pad, pieceB.pad + 100],
+)
+engine(
+  sharedA.length === sharedB.length && sharedA.every((point, i) => point === sharedB[i]),
+  'neighbours trace the same shared boundary in world space',
+)
+engine(
+  jigsaw
+    .buildPiecePath(100, tabs, { c: 4, r: 2, cols: 10, rows: 6, isRect: true, padFrac: 0.06 })
+    .cmds.every((seg) => seg.op === 'M' || seg.op === 'L'),
+  'square pieces have straight edges only',
+)
+// Square silhouette naming maps to the same flat pieces as Rectangle.
+engine(
+  jigsaw.isSquareShape('Square') === true && jigsaw.isSquareShape('Rectangle') === true,
+  'Square and Rectangle select flat pieces',
+)
+engine(
+  jigsaw.shapeKind('Regular') === 'regular' &&
+    jigsaw.shapeKind(undefined) === 'regular' &&
+    jigsaw.shapeKind('Irregular') === 'irregular' &&
+    jigsaw.shapeKind('Square') === 'square' &&
+    jigsaw.shapeKind('Rectangle') === 'square',
+  'shape names classify as regular, irregular or square',
+)
+
+// Irregular mode draws a different silhouette from the classic tabs, while
+// its neighbours still trace the exact same shared boundary.
+const regularCell = jigsaw.buildPiecePath(100, tabs, { c: 4, r: 2, cols: 10, rows: 6, seed: 7 })
+const irregularCell = jigsaw.buildPiecePath(100, tabs, {
+  c: 4,
+  r: 2,
+  cols: 10,
+  rows: 6,
+  irregular: true,
+  seed: 7,
+})
+const signature = (piece) =>
+  piece.cmds
+    .map((seg) =>
+      seg.op === 'C'
+        ? `C${seg.x1.toFixed(2)},${seg.y1.toFixed(2)},${seg.x2.toFixed(2)},${seg.y2.toFixed(2)},${seg.x.toFixed(2)},${seg.y.toFixed(2)}`
+        : `${seg.op}${seg.x.toFixed(2)},${seg.y.toFixed(2)}`,
+    )
+    .join('|')
+engine(
+  signature(irregularCell) !== signature(regularCell),
+  'irregular pieces differ from the classic outline',
+)
+engine(
+  irregularCell.cmds
+    .filter((seg) => seg.op === 'C')
+    .every((seg) =>
+      ['x1', 'y1', 'x2', 'y2', 'x', 'y'].every((key) => Number.isFinite(seg[key])),
+    ),
+  'irregular curves carry full bezier control points',
+)
+const canvasLimit = 100 + 2 * irregularCell.pad
+engine(
+  irregularCell.cmds.every((seg) =>
+    (seg.op === 'C' ? [seg.x1, seg.y1, seg.x2, seg.y2, seg.x, seg.y] : [seg.x, seg.y]).every(
+      (value) => value >= 0 && value <= canvasLimit,
+    ),
+  ),
+  'irregular overhang stays inside the padded canvas',
+)
+const irrTabs = {
+  horizontal: Array.from({ length: 3 }, () => [1, 1]),
+  vertical: Array.from({ length: 2 }, () => [1, 1, 1]),
+}
+const irrA = jigsaw.buildPiecePath(100, irrTabs, {
+  c: 0,
+  r: 0,
+  cols: 3,
+  rows: 3,
+  irregular: true,
+  seed: 9,
+})
+const irrB = jigsaw.buildPiecePath(100, irrTabs, {
+  c: 1,
+  r: 0,
+  cols: 3,
+  rows: 3,
+  irregular: true,
+  seed: 9,
+})
+const irrSharedA = worldPoints(
+  splitEdges(irrA, 100)[1],
+  -irrA.pad,
+  -irrA.pad,
+  [irrA.pad + 100, irrA.pad],
+)
+const irrSharedB = worldPoints(
+  splitEdges(irrB, 100)[3],
+  100 - irrB.pad,
+  -irrB.pad,
+  [irrB.pad, irrB.pad + 100],
+)
+engine(
+  irrSharedA.length === irrSharedB.length && irrSharedA.every((point, i) => point === irrSharedB[i]),
+  'irregular neighbours trace the same shared boundary in world space',
+)
+
+// Canvas fill()/clip() default to the nonzero winding rule. A doubled-back
+// outline would fill the blank notches in, so sample the outline and check a
+// blank notch centre sits outside the filled silhouette (winding 0).
+function sampleOutline(cmds, steps = 12) {
+  const points = []
+  let cx = 0
+  let cy = 0
+  for (const seg of cmds) {
+    if (seg.op === 'C') {
+      for (let i = 1; i <= steps; i += 1) {
+        const t = i / steps
+        const mt = 1 - t
+        points.push([
+          mt * mt * mt * cx + 3 * mt * mt * t * seg.x1 + 3 * mt * t * t * seg.x2 + t * t * t * seg.x,
+          mt * mt * mt * cy + 3 * mt * mt * t * seg.y1 + 3 * mt * t * t * seg.y2 + t * t * t * seg.y,
+        ])
+      }
+      cx = seg.x
+      cy = seg.y
+    } else {
+      cx = seg.x
+      cy = seg.y
+      points.push([cx, cy])
+    }
+  }
+  return points
+}
+function windingAt(pt, poly) {
+  let w = 0
+  for (let i = 0; i < poly.length; i += 1) {
+    const a = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    const cross = (b[0] - a[0]) * (pt[1] - a[1]) - (pt[0] - a[0]) * (b[1] - a[1])
+    if (a[1] <= pt[1]) {
+      if (b[1] > pt[1] && cross > 0) w += 1
+    } else if (b[1] <= pt[1] && cross < 0) {
+      w -= 1
+    }
+  }
+  return w
+}
+const blankTabs = {
+  horizontal: Array.from({ length: 3 }, () => [1, 1]),
+  vertical: Array.from({ length: 2 }, () => [-1, -1, -1]),
+}
+const bottomBlank = jigsaw.buildPiecePath(100, blankTabs, { c: 0, r: 0, cols: 3, rows: 3 })
+const leftBlank = jigsaw.buildPiecePath(100, blankTabs, { c: 1, r: 0, cols: 3, rows: 3 })
+engine(
+  windingAt([bottomBlank.pad + 50, bottomBlank.pad + 94], sampleOutline(bottomBlank.cmds)) === 0 &&
+    windingAt([leftBlank.pad + 6, leftBlank.pad + 50], sampleOutline(leftBlank.cmds)) === 0,
+  'concave blanks are cut out of the outline (nonzero winding)',
+)
+const irregularBlank = jigsaw.buildPiecePath(100, blankTabs, {
+  c: 0,
+  r: 0,
+  cols: 3,
+  rows: 3,
+  irregular: true,
+  seed: 4,
+})
+engine(
+  windingAt([irregularBlank.pad + 50, irregularBlank.pad + 94], sampleOutline(irregularBlank.cmds)) === 0,
+  'irregular concave blanks are cut out of the outline',
+)
 
 
 await vite.close()

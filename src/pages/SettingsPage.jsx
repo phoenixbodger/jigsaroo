@@ -1,9 +1,13 @@
 import { Link } from 'react-router-dom'
 import ImageThumb from '../components/ImageThumb.jsx'
+import OptionPicker from '../components/OptionPicker.jsx'
+import { SHAPES } from '../data/settings.js'
 import { useImageLibrary } from '../state/ImageLibraryContext.jsx'
+import { useSettings } from '../state/SettingsContext.jsx'
 
 export default function SettingsPage() {
   const { images, addImage, deleteImage } = useImageLibrary()
+  const { shape, setShape } = useSettings()
   const photos = images.filter((image) => image.kind === 'photo')
 
   const handleAdd = (event) => {
@@ -25,8 +29,19 @@ export default function SettingsPage() {
           ← All games
         </Link>
         <h1>Settings</h1>
-        <p className="page__tagline">Manage the pictures your puzzles are built from.</p>
+        <p className="page__tagline">Manage your pictures and piece-shape preference.</p>
       </header>
+
+      <section className="setup-card settings-shape">
+        <div className="library-head">
+          <h2 className="library-head__title">Piece Shape</h2>
+        </div>
+        <p className="library-head__hint">
+          Regular is the classic interlocking jigsaw shape; Square is the plain squares shape. Square preselects
+          Rectangle for Special Pieces; Classic Jigsaw always stays Regular.
+        </p>
+        <OptionPicker options={SHAPES} value={shape} onChange={setShape} label="Piece Shape" />
+      </section>
 
       <section className="setup-card">
         <div className="library-head">

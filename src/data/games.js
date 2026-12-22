@@ -16,6 +16,9 @@ export const GAMES = [
     tagline: 'Timeless puzzle fun with classic interlocking pieces.',
     icon: '🧩',
     accent: '#e8542e',
+    // The classic is defined by its timeless interlocking shape — it always
+    // stays Regular and ignores the global piece-shape preference.
+    fixedShape: 'Regular',
     fields: [
       {
         key: 'pieces',

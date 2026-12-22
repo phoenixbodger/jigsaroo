@@ -72,8 +72,10 @@ export function chooseGrid(pieces, aspectRatio = 4 / 3) {
 }
 
 // --- Tab assignment --------------------------------------------------------
-// One sign per internal edge (+1 tab / −1 blank); neighbours share the same
-// sign so their silhouettes interlock and tile the board exactly.
+// One sign per internal edge: +1 means the shared boundary bulges toward the
+// increasing axis (into the right-hand / lower neighbour), −1 the opposite.
+// The piece outline converts each shared entry into per-side local signs so
+// neighbours always interlock (see edgeSign).
 
 export function buildTabs(cols, rows, seed) {
   const horizontal = [] // H[r][c] — edge between (r,c) and (r,c+1)
@@ -97,64 +99,216 @@ export function buildTabs(cols, rows, seed) {
 
 // --- Piece outline ---------------------------------------------------------
 
+// Knob profiles live in canonical edge space: u runs 0→1 left-to-right (or
+// top-to-bottom for vertical edges) and v is the outward depth multiplier.
+// Every template starts and ends on the edge line (v = 0). `depth` scales the
+// knob height and `width` / `shift` vary its spread, all per shared edge.
+const CLASSIC_PROFILE = {
+  start: 0.28,
+  depth: 1,
+  width: 1,
+  shift: 0,
+  // Symmetric mushroom: flat run, waist in, head overhang, dome.
+  segments: [
+    { op: 'C', c1: [0.32, 0.08], c2: [0.365, 0.2], end: [0.4, 0.35] },
+    { op: 'C', c1: [0.38, 0.52], c2: [0.335, 0.62], end: [0.29, 0.72] },
+    { op: 'C', c1: [0.288, 0.82], c2: [0.302, 0.95], end: [0.315, 1.02] },
+    { op: 'C', c1: [0.41, 1.065], c2: [0.59, 1.065], end: [0.685, 1.02] },
+    { op: 'C', c1: [0.698, 0.95], c2: [0.712, 0.82], end: [0.71, 0.72] },
+    { op: 'C', c1: [0.665, 0.62], c2: [0.62, 0.52], end: [0.6, 0.35] },
+    { op: 'C', c1: [0.635, 0.2], c2: [0.68, 0.08], end: [0.72, 0] },
+  ],
+}
+
+// Irregular knob templates — deliberately unlike the classic mushroom so the
+// "Irregular" mode reads as unconventional pieces: a ball, a teardrop, a
+// rounded block, a hooked lean and a tight bump. Per-edge jitter varies size.
+const IRREGULAR_TEMPLATES = [
+  {
+    start: 0.32,
+    depth: 1.05,
+    segments: [
+      { op: 'C', c1: [0.33, 0.1], c2: [0.28, 0.35], end: [0.24, 0.6] },
+      { op: 'C', c1: [0.2, 0.95], c2: [0.34, 1.2], end: [0.5, 1.2] },
+      { op: 'C', c1: [0.66, 1.2], c2: [0.8, 0.95], end: [0.76, 0.6] },
+      { op: 'C', c1: [0.72, 0.35], c2: [0.67, 0.1], end: [0.68, 0] },
+    ],
+  },
+  {
+    start: 0.28,
+    depth: 0.95,
+    segments: [
+      { op: 'C', c1: [0.3, 0.16], c2: [0.36, 0.2], end: [0.4, 0.45] },
+      { op: 'C', c1: [0.43, 0.7], c2: [0.46, 1.0], end: [0.5, 1.32] },
+      { op: 'C', c1: [0.54, 1.0], c2: [0.57, 0.7], end: [0.6, 0.45] },
+      { op: 'C', c1: [0.64, 0.2], c2: [0.7, 0.16], end: [0.72, 0] },
+    ],
+  },
+  {
+    start: 0.3,
+    depth: 1.05,
+    segments: [
+      { op: 'C', c1: [0.28, 0.2], c2: [0.28, 0.85], end: [0.3, 1.0] },
+      { op: 'C', c1: [0.36, 1.08], c2: [0.64, 1.08], end: [0.7, 1.0] },
+      { op: 'C', c1: [0.72, 0.85], c2: [0.72, 0.2], end: [0.7, 0] },
+    ],
+  },
+  {
+    start: 0.34,
+    depth: 1.0,
+    segments: [
+      { op: 'C', c1: [0.36, 0.2], c2: [0.3, 0.55], end: [0.28, 0.8] },
+      { op: 'C', c1: [0.24, 1.05], c2: [0.44, 1.18], end: [0.6, 1.1] },
+      { op: 'C', c1: [0.76, 1.02], c2: [0.8, 0.75], end: [0.72, 0.55] },
+      { op: 'C', c1: [0.66, 0.38], c2: [0.66, 0.18], end: [0.78, 0] },
+    ],
+  },
+  {
+    start: 0.42,
+    depth: 1.1,
+    segments: [
+      { op: 'C', c1: [0.42, 0.3], c2: [0.36, 0.55], end: [0.38, 0.8] },
+      { op: 'C', c1: [0.4, 1.02], c2: [0.44, 1.12], end: [0.5, 1.12] },
+      { op: 'C', c1: [0.56, 1.12], c2: [0.6, 1.02], end: [0.62, 0.8] },
+      { op: 'C', c1: [0.64, 0.55], c2: [0.58, 0.3], end: [0.58, 0] },
+    ],
+  },
+]
+
+// Deterministically derive one irregular knob profile from an edge hash.
+function irregularProfile(hash) {
+  const template = IRREGULAR_TEMPLATES[hash % IRREGULAR_TEMPLATES.length]
+  return {
+    start: template.start,
+    depth: template.depth * (0.85 + ((hash >>> 8) % 45) / 100), // 0.85 .. 1.29
+    width: 0.88 + ((hash >>> 16) % 28) / 100, // 0.88 .. 1.15
+    shift: (((hash >>> 24) % 13) - 6) / 100, // -0.06 .. 0.06
+    segments: template.segments,
+  }
+}
+
 // Append one edge of a piece to `cmds`. The edge runs from (x0, y0) along
 // unit direction (dx, dy) with length `len`; `sign > 0` extrudes a tab
 // outward, `sign < 0` carves a matching blank, `0` keeps the edge straight.
-function appendEdge(cmds, x0, y0, dx, dy, len, sign) {
-  const end = {
-    op: 'L',
-    x: x0 + dx * len,
-    y: y0 + dy * len,
-  }
+// Edges traversed against the canonical axis (bottom, left) set `flip`: the
+// canonical profile is mirrored into local space *and* walked in reverse so
+// both neighbours share one boundary and the outline stays a simple polygon
+// (a forward walk would double back over the mouth, filling in the blank).
+function appendEdge(cmds, x0, y0, dx, dy, len, sign, profile, flip) {
+  const corner = { op: 'L', x: x0 + dx * len, y: y0 + dy * len }
   if (sign === 0) {
-    cmds.push(end)
+    cmds.push(corner)
     return
   }
 
   const nx = dy // outward normal (rotated −90°)
   const ny = -dx
-  const h = TAB_FRAC * len
-  const P = (u, v) => {
+  const h = (profile.depth ?? 1) * TAB_FRAC * len
+  const width = profile.width ?? 1
+  const shift = profile.shift ?? 0
+  const P = (uc, v) => {
+    const shaped = 0.5 + (uc - 0.5) * width + shift
+    const u = flip ? 1 - shaped : shaped
     const off = sign * v * h
     return {
       x: x0 + dx * (u * len) + nx * off,
       y: y0 + dy * (u * len) + ny * off,
     }
   }
-  const line = (u, v) => cmds.push({ op: 'L', ...P(u, v) })
-  const curve = (c1, c2, endP) =>
-    cmds.push({ op: 'C', ...c1, x2: c2.x, y2: c2.y, ...endP })
+  const pushL = (point) => cmds.push({ op: 'L', x: point.x, y: point.y })
+  const pushC = (c1, c2, endP) =>
+    cmds.push({ op: 'C', x1: c1.x, y1: c1.y, x2: c2.x, y2: c2.y, x: endP.x, y: endP.y })
 
-  // Symmetric mushroom profile: flat run, waist in, head overhang, dome.
-  line(0.28, 0)
-  curve(P(0.32, 0.08), P(0.365, 0.2), P(0.4, 0.35))
-  curve(P(0.38, 0.52), P(0.335, 0.62), P(0.29, 0.72))
-  curve(P(0.288, 0.82), P(0.302, 0.95), P(0.315, 1.02))
-  curve(P(0.41, 1.065), P(0.59, 1.065), P(0.685, 1.02))
-  curve(P(0.698, 0.95), P(0.712, 0.82), P(0.71, 0.72))
-  curve(P(0.665, 0.62), P(0.62, 0.52), P(0.6, 0.35))
-  curve(P(0.635, 0.2), P(0.68, 0.08), P(0.72, 0))
-  line(1, 0)
+  // Profile in canonical order: implicit start point then each segment.
+  const startPair = [profile.start, 0]
+  const segments = profile.segments
+  const endOf = (seg) => (seg.op === 'C' ? seg.end : [seg.u, seg.v])
+  const startOf = (i) => (i === 0 ? startPair : endOf(segments[i - 1]))
+  const startPoint = P(startPair[0], startPair[1])
+  const endPoint = P(...endOf(segments[segments.length - 1]))
+
+  if (!flip) {
+    pushL(startPoint)
+    for (const seg of segments) {
+      if (seg.op === 'C') {
+        pushC(P(seg.c1[0], seg.c1[1]), P(seg.c2[0], seg.c2[1]), P(seg.end[0], seg.end[1]))
+      } else {
+        pushL(P(seg.u, seg.v))
+      }
+    }
+  } else {
+    // Walk the canonical profile backwards, reversing each cubic's controls.
+    pushL(endPoint)
+    for (let i = segments.length - 1; i >= 0; i -= 1) {
+      const seg = segments[i]
+      const from = startOf(i)
+      if (seg.op === 'C') {
+        pushC(P(seg.c2[0], seg.c2[1]), P(seg.c1[0], seg.c1[1]), P(from[0], from[1]))
+      } else {
+        pushL(P(from[0], from[1]))
+      }
+    }
+  }
+  // Finish exactly on the far corner so the next edge starts from the same
+  // point (the profile may have shifted the tab's own end along the edge).
+  cmds.push(corner)
 }
 
 
+// Local outline sign for one side of the piece at (r, c): +1 extrudes a tab
+// outward from that side, -1 carves a matching blank, 0 keeps it flat. Sides
+// whose outward normal points along a negative axis (top, left) are negated
+// so two neighbours sharing an edge receive opposite local signs — one
+// piece's tab is the other's blank and they trace the same world boundary.
+export function edgeSign(tabs, { c, r, cols, rows }, side) {
+  if (side === 'top') return r === 0 ? 0 : -tabs.vertical[r - 1][c]
+  if (side === 'right') return c === cols - 1 ? 0 : tabs.horizontal[r][c]
+  if (side === 'bottom') return r === rows - 1 ? 0 : tabs.vertical[r][c]
+  if (side === 'left') return c === 0 ? 0 : -tabs.horizontal[r][c - 1]
+  return 0
+}
+
 // Build the outline of the piece at (r, c) in piece-local coordinates with a
 // cell-rect of `cell` px inset by `pad`. Returns the command list plus pad.
-export function buildPiecePath(cell, tabs, { c, r, cols, rows, padFrac = PAD_FRAC, isRect = false }) {
+// `irregular` selects the per-edge varied knob profiles; classic mushroom
+// tabs are used otherwise. `seed` keeps irregular variants stable per board.
+export function buildPiecePath(
+  cell,
+  tabs,
+  { c, r, cols, rows, padFrac = PAD_FRAC, isRect = false, irregular = false, seed = 0 },
+) {
   const pad = cell * padFrac
-  const signOf = (side) => {
-    if (isRect) return 0
-    if (side === 'top') return r === 0 ? 0 : tabs.vertical[r - 1][c]
-    if (side === 'right') return c === cols - 1 ? 0 : tabs.horizontal[r][c]
-    if (side === 'bottom') return r === rows - 1 ? 0 : tabs.vertical[r][c]
-    return c === 0 ? 0 : tabs.horizontal[r][c - 1]
+  const signOf = (side) => (isRect ? 0 : edgeSign(tabs, { c, r, cols, rows }, side))
+  // Both neighbours sharing an edge derive the same profile from the edge's
+  // canonical grid coordinates and the board seed.
+  const profileOf = (side) => {
+    if (!irregular) return CLASSIC_PROFILE
+    let er = r
+    let ec = c
+    let salt = 0x85ebca6b // horizontal edges (right / left)
+    if (side === 'top') {
+      er = r - 1
+      salt = 0x9e3779b9 // vertical edges (top / bottom)
+    } else if (side === 'bottom') {
+      salt = 0x9e3779b9
+    } else if (side === 'left') {
+      ec = c - 1
+    }
+    return irregularProfile(hash2(er, ec, seed ^ salt))
   }
 
   const cmds = [{ op: 'M', x: pad, y: pad }]
-  appendEdge(cmds, pad, pad, 1, 0, cell, signOf('top'))
-  appendEdge(cmds, pad + cell, pad, 0, 1, cell, signOf('right'))
-  appendEdge(cmds, pad + cell, pad + cell, -1, 0, cell, signOf('bottom'))
-  appendEdge(cmds, pad, pad + cell, 0, -1, cell, signOf('left'))
+  // Each edge: side, start point, direction, and whether its traversal runs
+  // against the canonical axis (bottom, left) and must flip the profile.
+  const edges = [
+    ['top', pad, pad, 1, 0, false],
+    ['right', pad + cell, pad, 0, 1, false],
+    ['bottom', pad + cell, pad + cell, -1, 0, true],
+    ['left', pad, pad + cell, 0, -1, true],
+  ]
+  for (const [side, x0, y0, dx, dy, flip] of edges) {
+    appendEdge(cmds, x0, y0, dx, dy, cell, signOf(side), profileOf(side), flip)
+  }
   return { cmds, pad }
 }
 
@@ -170,10 +324,31 @@ export function tracePath(ctx, cmds) {
 
 // --- Slicing ---------------------------------------------------------------
 
+// True when the piece silhouette is a plain rectangle/square. The legacy
+// Special Pieces name "Rectangle" and the settings-facing name "Square" mean
+// the same flat edges.
+export function isSquareShape(shape) {
+  return shape === 'Rectangle' || shape === 'Square'
+}
+
+// Classify a shape name into the outline it draws: 'square' (flat edges),
+// 'irregular' (unconventional, per-edge varied knobs), or 'regular' (the
+// classic uniform-interlocking jigsaw outline, also the default).
+export function shapeKind(shape) {
+  if (isSquareShape(shape)) return 'square'
+  if (shape === 'Irregular') return 'irregular'
+  return 'regular'
+}
+
 // Render one canvas per grid cell, clipped to the piece silhouette and filled
 // with the matching crop of the master image. Browser-only.
-export function slicePieces(master, { cols, rows, tabs, cell, shape = 'Irregular', dpr = 1 }) {
-  const isRect = shape === 'Rectangle'
+export function slicePieces(
+  master,
+  { cols, rows, tabs, cell, shape = 'Regular', seed = 0, dpr = 1 },
+) {
+  const kind = shapeKind(shape)
+  const isRect = kind === 'square'
+  const irregular = kind === 'irregular'
   const padFrac = isRect ? 0.06 : PAD_FRAC
   const pieces = []
   const uW = master.width / cols
@@ -181,7 +356,16 @@ export function slicePieces(master, { cols, rows, tabs, cell, shape = 'Irregular
 
   for (let r = 0; r < rows; r += 1) {
     for (let c = 0; c < cols; c += 1) {
-      const { cmds, pad } = buildPiecePath(cell, tabs, { c, r, cols, rows, padFrac, isRect })
+      const { cmds, pad } = buildPiecePath(cell, tabs, {
+        c,
+        r,
+        cols,
+        rows,
+        padFrac,
+        isRect,
+        irregular,
+        seed,
+      })
       const size = cell + 2 * pad
       const canvas = document.createElement('canvas')
       canvas.width = Math.ceil(size * dpr)

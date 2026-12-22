@@ -783,7 +783,7 @@ a {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Settings — image library                                           */
+/*  Settings — piece shape and image library                           */
 /* ------------------------------------------------------------------ */
 
 .library-head {
@@ -887,6 +887,15 @@ a {
   margin: 18px 0 0;
   color: var(--muted);
   font-size: 14px;
+}
+
+/* Piece-shape preference section on the settings page */
+.settings-shape {
+  margin-top: 24px;
+}
+
+.settings-shape .option-picker {
+  margin-top: 16px;
 }
 
 /* Home — settings link */
