@@ -29,15 +29,20 @@ const checks = [
   {
     name: 'setup classic',
     entry: '/setup/classic',
-    must: ['Classic Jigsaw', '# of Pieces', 'Timer (min)', 'Rotation', 'Start Game'],
+    must: ['Classic Jigsaw', '# of Pieces', 'Timer (min)', 'Rotation', 'Image', 'Random', 'Sunset', 'Start Game'],
     mustNot: ['Shape of Pieces'],
   },
   {
     name: 'setup special',
     entry: '/setup/special',
-    must: ['Special Pieces', 'Shape of Pieces', 'Rectangle', 'Irregular', 'Timer (min)', 'Rotation', 'Start Game'],
+    must: ['Special Pieces', 'Shape of Pieces', 'Rectangle', 'Irregular', 'Timer (min)', 'Rotation', 'Image', 'Random', 'Dusk Peaks', 'Start Game'],
   },
   { name: 'setup unknown game', entry: '/setup/nope', must: ['find that game'] },
+  {
+    name: 'settings',
+    entry: '/settings',
+    must: ['Settings', 'Image Library', 'Add picture', 'Sunset', 'Dusk Peaks', 'Aurora Dusk'],
+  },
   {
     name: 'play classic',
     entry: {
@@ -87,12 +92,21 @@ const assert = (cond, msg) => {
   }
 }
 assert(
-  classic.fields.map((f) => f.label).join('|') === '# of Pieces|Rotation|Timer (min)',
+  classic.fields.map((f) => f.label).join('|') === '# of Pieces|Rotation|Timer (min)|Image',
   'classic fields',
 )
 assert(
-  special.fields.map((f) => f.label).join('|') === '# of Pieces|Rotation|Shape of Pieces|Timer (min)',
+  special.fields.map((f) => f.label).join('|') ===
+    '# of Pieces|Rotation|Shape of Pieces|Timer (min)|Image',
   'special fields',
+)
+assert(
+  classic.fields[3] && classic.fields[3].type === 'image' && classic.fields[3].label === 'Image',
+  'classic image field',
+)
+assert(
+  special.fields[4] && special.fields[4].type === 'image' && special.fields[4].label === 'Image',
+  'special image field',
 )
 assert(String(classic.fields[0].options) === '20,50,100', 'classic pieces options')
 assert(String(special.fields[0].options) === '20,50,100', 'special pieces options')
@@ -107,6 +121,13 @@ assert(
   'rotation toggle present, default-on',
 )
 assert(typeof SetupForm === 'function', 'SetupForm renders as component')
+
+// Image library contract.
+const { getImageById, getImages } = await vite.ssrLoadModule('/src/data/images.js')
+const builtins = getImages().filter((image) => image.kind === 'generated')
+assert(builtins.length >= 3, 'built-in images are always available')
+assert(getImageById('gen-1')?.name === 'Sunset', 'image lookup by id')
+assert(getImageById('missing-id') == null, 'unknown image id resolves to null')
 
 // Jigsaw engine contract.
 const jigsaw = await vite.ssrLoadModule('/src/games/jigsaw.js')

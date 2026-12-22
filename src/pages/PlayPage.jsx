@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { getGameById } from '../data/games.js'
+import { getImageById } from '../data/images.js'
 import JigsawBoard from '../components/JigsawBoard.jsx'
 
 function formatTime(totalSeconds) {
@@ -108,6 +109,10 @@ export default function PlayPage() {
               <dd>{config.shape}</dd>
             </div>
           )}
+          <div className="summary-chip">
+            <dt>Image</dt>
+            <dd>{config.image && config.image !== 'random' ? getImageById(config.image)?.name ?? 'Random' : 'Random'}</dd>
+          </div>
           <div className="summary-chip">
             <dt>Timer</dt>
             <dd>{config.timer} min</dd>

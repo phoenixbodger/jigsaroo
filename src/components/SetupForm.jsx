@@ -1,11 +1,14 @@
 import { useState } from 'react'
 import OptionPicker, { CUSTOM } from './OptionPicker.jsx'
 import TogglePicker from './TogglePicker.jsx'
+import ImagePicker, { RANDOM_IMAGE } from './ImagePicker.jsx'
 
 function buildInitialValues(fields) {
   return fields.reduce((acc, field) => {
     if (field.type === 'toggle') {
       acc[field.key] = field.default ?? false
+    } else if (field.type === 'image') {
+      acc[field.key] = { kind: RANDOM_IMAGE }
     } else {
       acc[field.key] = {
         kind: String(field.options[0]),
@@ -21,6 +24,9 @@ function buildInitialValues(fields) {
 function parseField(field, state) {
   if (field.type === 'toggle') {
     return { value: Boolean(state) }
+  }
+  if (field.type === 'image') {
+    return { value: state.kind }
   }
   const preset = field.options.find((option) => String(option) === state.kind)
   if (preset !== undefined) {
@@ -89,6 +95,14 @@ export default function SetupForm({ game, onSubmit }) {
               checked={values[field.key]}
               onChange={(checked) => updateField(field.key, checked)}
             />
+          ) : field.type === 'image' ? (
+            <>
+              <span className="setup-form__label">{field.label}</span>
+              <ImagePicker
+                value={values[field.key].kind}
+                onChange={(kind) => updateField(field.key, { kind })}
+              />
+            </>
           ) : (
             <>
               <span className="setup-form__label">{field.label}</span>

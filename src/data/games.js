@@ -42,6 +42,11 @@ export const GAMES = [
         custom: { min: 1, max: 999, step: 1 },
         unit: 'min',
       },
+      {
+        key: 'image',
+        label: 'Image',
+        type: 'image',
+      },
     ],
   },
   {
@@ -82,6 +87,11 @@ export const GAMES = [
         defaultCustom: 15,
         custom: { min: 1, max: 999, step: 1 },
         unit: 'min',
+      },
+      {
+        key: 'image',
+        label: 'Image',
+        type: 'image',
       },
     ],
   },

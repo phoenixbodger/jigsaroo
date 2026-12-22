@@ -7,6 +7,15 @@ A jigsaw puzzle app — pick a game, configure the rules, and play.
 - **Classic Jigsaw** — timeless puzzle fun with classic interlocking pieces.
 - **Special Pieces** — unconventional pieces: rectangle or wildly irregular shapes.
 
+## Pictures
+
+Each puzzle's cover image is chosen from an **image library** — pick a specific
+picture on the setup page, or use **Random** to let the app choose one for you.
+The library is managed on the **Settings** page (`/settings`), where you can
+upload your own photos and delete ones you no longer want. Pictures are stored
+locally in the browser (localStorage), with a few built-in procedurally
+generated defaults always available.
+
 ## Tech Stack
 
 - [React](https://react.dev/) 18

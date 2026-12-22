@@ -6,12 +6,8 @@ import {
   hash2,
   slicePieces,
 } from '../games/jigsaw.js'
-import {
-  MASTER_UNIT,
-  canvasToDataURL,
-  coverCropImage,
-  createMasterImage,
-} from '../games/art.js'
+import { canvasToDataURL, createMasterImage } from '../games/art.js'
+import { getImageById, getImages, loadMasterImage } from '../data/images.js'
 
 const SNAP_FRAC = 0.55
 const MAX_STAGE_HEIGHT = 620
@@ -51,7 +47,6 @@ export default function JigsawBoard({
   const grid = useMemo(() => chooseGrid(config.pieces), [config.pieces])
 
   const [seed, setSeed] = useState(1)
-  const [uploadId, setUploadId] = useState(0)
   const [stage, setStage] = useState(null)
   const [trayH, setTrayH] = useState(0)
   const [ready, setReady] = useState(false)
@@ -70,7 +65,6 @@ export default function JigsawBoard({
   const movedRef = useRef(false)
   const seedRef = useRef(seed)
   const boardHRef = useRef(0)
-  const customMasterRef = useRef(null)
   const shapeRef = useRef(shape)
   const rotationRef = useRef(allowRotation)
   gridRef.current = grid
@@ -375,20 +369,44 @@ export default function JigsawBoard({
     trayOrderRef.current = loose.map((p) => p.idx)
     scatterPieces(st, loose)
   }, [scatterPieces])
+  // Resolve the puzzle's cover image to a full-size master canvas. If a
+  // specific image was chosen, load it; otherwise (or if it's gone from the
+  // library) pick a random one from the library, falling back to procedural
+  // art when nothing is available.
+  const resolveMaster = useCallback(
+    async (cols, rows) => {
+      const target = config.image
+      if (target && target !== 'random') {
+        const entry = getImageById(target)
+        if (entry) {
+          try {
+            return await loadMasterImage(entry, cols, rows)
+          } catch {
+            // Fall through to a random pick below.
+          }
+        }
+      }
+      const all = getImages()
+      if (all.length) {
+        const entry = all[Math.floor(Math.random() * all.length)]
+        try {
+          return await loadMasterImage(entry, cols, rows)
+        } catch {
+          // Fall through to procedural art.
+        }
+      }
+      return createMasterImage(cols, rows, { seed })
+    },
+    [config.image, seed],
+  )
+
   // Build the imperative board: pieces layer, master image, sliced canvases.
   useEffect(() => {
     if (!grid) return
     const wrap = wrapRef.current
     const shell = shellRef.current
     if (!wrap || !shell) return
-
-    if (layerRef.current && layerRef.current.parentNode === shell) {
-      shell.removeChild(layerRef.current)
-    }
-    const layer = document.createElement('div')
-    layer.className = 'board__pieces'
-    shell.appendChild(layer)
-    layerRef.current = layer
+    let cancelled = false
 
     const cols = grid.cols
     const rows = grid.rows
@@ -398,69 +416,85 @@ export default function JigsawBoard({
     const height = cell * rows
     const nextStage = { cols, rows, cell, width, height }
 
-    const master = customMasterRef.current ?? createMasterImage(cols, rows, { seed })
-    const tabs = buildTabs(cols, rows, seed)
-    const sliced = slicePieces(master, { cols, rows, tabs, cell, shape })
+    const build = async () => {
+      if (cancelled) return
+      setReady(false)
+      const master = await resolveMaster(cols, rows)
+      if (cancelled) return
 
-    const pieces = sliced.map((s, idx) => ({
-      el: s.canvas,
-      idx,
-      c: s.c,
-      r: s.r,
-      size: s.size,
-      pad: s.pad,
-      ex: 0,
-      ey: 0,
-      rot: 0,
-      inTray: true,
-      placed: false,
-      group: null,
-      offX: 0,
-      offY: 0,
-    }))
-    piecesRef.current = pieces
-    trayOrderRef.current = pieces.map((p) => p.idx)
-    dragRef.current = null
-
-    // The grid-patterned layer covers just the board area; tray pieces float
-    // below it inside the shell.
-    layer.style.top = '0'
-    layer.style.left = '0'
-    layer.style.width = `${width}px`
-    layer.style.height = `${height}px`
-
-    pieces.forEach((d) => {
-      const el = d.el
-      el.className = 'jps-piece'
-      el.style.width = `${d.size}px`
-      el.style.height = `${d.size}px`
-      el.style.zIndex = String(20 + d.idx)
-      el.addEventListener('pointerdown', (e) => startDragRef.current(e, d))
-      el.addEventListener('dblclick', (e) => {
-        e.preventDefault()
-        if (!rotationRef.current) return
-        rotatePieceRef.current(d.idx)
-      })
-      layer.appendChild(el)
-    })
-
-    setStage(nextStage)
-    setReady(true)
-    setSolved(0)
-    solvedRef.current = 0
-    setMoves(0)
-    movesRef.current = 0
-    setPreviewSrc(canvasToDataURL(master))
-
-    scatterPieces(nextStage, pieces)
-
-    return () => {
       if (layerRef.current && layerRef.current.parentNode === shell) {
         shell.removeChild(layerRef.current)
       }
-      if (layerRef.current === layer) layerRef.current = null
+      const layer = document.createElement('div')
+      layer.className = 'board__pieces'
+      shell.appendChild(layer)
+      layerRef.current = layer
+
+      const tabs = buildTabs(cols, rows, seed)
+      const sliced = slicePieces(master, { cols, rows, tabs, cell, shape })
+
+      const pieces = sliced.map((s, idx) => ({
+        el: s.canvas,
+        idx,
+        c: s.c,
+        r: s.r,
+        size: s.size,
+        pad: s.pad,
+        ex: 0,
+        ey: 0,
+        rot: 0,
+        inTray: true,
+        placed: false,
+        group: null,
+        offX: 0,
+        offY: 0,
+      }))
+      piecesRef.current = pieces
+      trayOrderRef.current = pieces.map((p) => p.idx)
+      dragRef.current = null
+
+      // The grid-patterned layer covers just the board area; tray pieces float
+      // below it inside the shell.
+      layer.style.top = '0'
+      layer.style.left = '0'
+      layer.style.width = `${width}px`
+      layer.style.height = `${height}px`
+
+      pieces.forEach((d) => {
+        const el = d.el
+        el.className = 'jps-piece'
+        el.style.width = `${d.size}px`
+        el.style.height = `${d.size}px`
+        el.style.zIndex = String(20 + d.idx)
+        el.addEventListener('pointerdown', (e) => startDragRef.current(e, d))
+        el.addEventListener('dblclick', (e) => {
+          e.preventDefault()
+          if (!rotationRef.current) return
+          rotatePieceRef.current(d.idx)
+        })
+        layer.appendChild(el)
+      })
+
+      setStage(nextStage)
+      setReady(true)
+      setSolved(0)
+      solvedRef.current = 0
+      setMoves(0)
+      movesRef.current = 0
+      setPreviewSrc(canvasToDataURL(master))
+
+      scatterPieces(nextStage, pieces)
     }
-  }, [grid, seed, uploadId, shape, scatterPieces])
+
+    build()
+
+    return () => {
+      cancelled = true
+      if (layerRef.current && layerRef.current.parentNode === shell) {
+        shell.removeChild(layerRef.current)
+      }
+    }
+  }, [grid, seed, shape, scatterPieces, resolveMaster])
   // Global drag follow + drop handling (attached once; handlers read refs).
   useEffect(() => {
     const onMove = (e) => {
@@ -570,27 +604,6 @@ export default function JigsawBoard({
       window.removeEventListener('pointercancel', onUp)
     }
   }, [applyTransform])
-  // Let the player replace the cover art with their own photo.
-  const handleUpload = useCallback((event) => {
-    const file = event.target.files && event.target.files[0]
-    if (!file) return
-    const reader = new FileReader()
-    reader.onload = () => {
-      const img = new Image()
-      img.onload = () => {
-        const st = stageRef.current
-        if (!st) return
-        const master = coverCropImage(img, st.cols * MASTER_UNIT, st.rows * MASTER_UNIT)
-        customMasterRef.current = master
-        setPreviewSrc(canvasToDataURL(master))
-        setUploadId((id) => id + 1)
-      }
-      img.src = String(reader.result)
-    }
-    reader.readAsDataURL(file)
-    event.target.value = ''
-  }, [])
-
   const boardArea = stage
     ? { width: stage.width, height: stage.height }
     : { width: '100%', height: '100%' }
@@ -606,10 +619,6 @@ export default function JigsawBoard({
         >
           {preview ? 'Hide preview' : 'Preview'}
         </button>
-        <label className="btn btn--ghost board__upload">
-          Upload photo
-          <input type="file" accept="image/*" onChange={handleUpload} />
-        </label>
         <button
           type="button"
           className="btn btn--ghost"

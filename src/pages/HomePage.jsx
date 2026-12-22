@@ -1,9 +1,14 @@
+import { Link } from 'react-router-dom'
 import GameCard from '../components/GameCard.jsx'
 import { GAMES } from '../data/games.js'
 
 export default function HomePage() {
   return (
     <div className="page home-page">
+      <Link className="btn btn--ghost home-page__settings" to="/settings">
+        ⚙ Settings
+      </Link>
+
       <header className="page__hero">
         <span className="home-page__logo" aria-hidden="true">
           🧩
