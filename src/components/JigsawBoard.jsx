@@ -15,6 +15,7 @@ const TRAY_PAD = 10
 const TRAY_GAP = 8
 const TRAY_SCALE = 0.7
 const BOARD_TRAY_GAP = 12
+const MAX_TRAYS = 5
 
 // Rotate a grid delta (in cells) by `r` quarter-turns clockwise (screen coords).
 function rotDelta(dc, dr, r) {
@@ -49,6 +50,7 @@ export default function JigsawBoard({
   const [seed, setSeed] = useState(1)
   const [stage, setStage] = useState(null)
   const [trayH, setTrayH] = useState(0)
+  const [trayLayout, setTrayLayout] = useState([])
   const [ready, setReady] = useState(false)
   const [preview, setPreview] = useState(false)
   const [previewSrc, setPreviewSrc] = useState(null)
@@ -60,7 +62,8 @@ export default function JigsawBoard({
   const layerRef = useRef(null)
   const gridRef = useRef(grid)
   const piecesRef = useRef([])
-  const trayOrderRef = useRef([])
+  const traysRef = useRef([])
+  const nextTrayKeyRef = useRef(1)
   const dragRef = useRef(null)
   const movedRef = useRef(false)
   const seedRef = useRef(seed)
@@ -105,53 +108,85 @@ export default function JigsawBoard({
     [applyTransform, frozen],
   )
 
-  // Lay the tray pieces out as a wrapping grid just below the board and size
-  // the tray (and thus the wrapper) to fit them. Connected clusters are kept
-  // together: each unit (cluster or singleton) gets one tray slot and its
-  // members follow the root at their stored offsets.
-  const reflowTray = useCallback(() => {
-    if (!stage) return
-    const order = trayOrderRef.current
-    const pieces = piecesRef.current
-    const pieceSize = pieces[0]?.size ?? stage.cell
+  // Compute the vertical bands each tray occupies below the board. Bands stack
+  // top-to-bottom in tray order; a band's height fits the pieces assigned to it.
+  const computeBands = useCallback((st) => {
+    const pieceSize = piecesRef.current[0]?.size ?? st.cell
     const slot = pieceSize * TRAY_SCALE + TRAY_GAP
-    const trayW = stage.width
-    const trayCols = Math.max(1, Math.floor((trayW - TRAY_PAD * 2 + TRAY_GAP) / slot))
-
-    const units = []
-    const seen = new Set()
-    for (const idx of order) {
-      if (seen.has(idx)) continue
-      const d = pieces[idx]
-      if (!d || !d.el) continue
-      const group = d.group ?? [d]
-      const root = group[0]
-      // Only lay out what is really in the tray — a docked cluster that is
-      // floating on the board (root.inTray === false) must stay where it is.
-      if (!root || !root.inTray) continue
-      units.push({ root, members: group })
-      group.forEach((m) => seen.add(m.idx))
+    const trayCols = Math.max(1, Math.floor((st.width - TRAY_PAD * 2 + TRAY_GAP) / slot))
+    const pieces = piecesRef.current
+    const bands = []
+    let top = st.height + BOARD_TRAY_GAP
+    for (const tray of traysRef.current) {
+      const count = tray.slots.reduce((n, idx) => (pieces[idx] && pieces[idx].inTray ? n + 1 : n), 0)
+      const rows = count ? Math.ceil(count / trayCols) : 0
+      const height = TRAY_PAD * 2 + Math.max(rows * slot - TRAY_GAP, 28)
+      bands.push({ key: tray.key, top, height, count })
+      top += height
     }
+    return { bands, slot, trayCols }
+  }, [])
 
-    units.forEach((unit, i) => {
-      const col = i % trayCols
-      const row = Math.floor(i / trayCols)
-      const root = unit.root
-      root.inTray = true
-      root.ex = TRAY_PAD + col * slot
-      root.ey = stage.height + BOARD_TRAY_GAP + TRAY_PAD + row * slot
-      applyTransform(root)
-      unit.members.forEach((m) => {
-        if (m === root) return
-        m.inTray = true
-        m.ex = root.ex + (m.offX ?? 0)
-        m.ey = root.ey + (m.offY ?? 0)
-        applyTransform(m)
+  // Remove any slot entries whose piece is no longer in its tray (i.e. pieces
+  // that have moved onto the board). Keeps the tray lists in sync after a snap
+  // or dock merges a cluster on the board.
+  const pruneTrays = useCallback(() => {
+    traysRef.current.forEach((tray) => {
+      tray.slots = tray.slots.filter((idx) => {
+        const p = piecesRef.current[idx]
+        return p && p.inTray
       })
     })
-    const rows = units.length ? Math.ceil(units.length / trayCols) : 0
-    setTrayH(rows ? TRAY_PAD * 2 + rows * slot - TRAY_GAP : TRAY_PAD * 2)
-  }, [stage, applyTransform])
+  }, [])
+
+  // Lay each tray's pieces out as a wrapping grid inside its own band and size
+  // the tray area (and thus the wrapper) to fit all bands. Connected clusters
+  // are kept together: each unit (cluster or singleton) gets one tray slot and
+  // its members follow the root at their stored offsets.
+  const reflowTray = useCallback(() => {
+    if (!stage) return
+    const pieces = piecesRef.current
+    const { bands, slot, trayCols } = computeBands(stage)
+
+    traysRef.current.forEach((tray) => {
+      const band = bands.find((b) => b.key === tray.key)
+      if (!band) return
+      const units = []
+      const seen = new Set()
+      for (const idx of tray.slots) {
+        if (seen.has(idx)) continue
+        const d = pieces[idx]
+        if (!d || !d.el) continue
+        const group = d.group ?? [d]
+        const root = group[0]
+        // Only lay out what is really in the tray — a docked cluster that is
+        // floating on the board (root.inTray === false) must stay where it is.
+        if (!root || !root.inTray) continue
+        units.push({ root, members: group })
+        group.forEach((m) => seen.add(m.idx))
+      }
+
+      units.forEach((unit, i) => {
+        const col = i % trayCols
+        const row = Math.floor(i / trayCols)
+        const root = unit.root
+        root.inTray = true
+        root.ex = TRAY_PAD + col * slot
+        root.ey = band.top + TRAY_PAD + row * slot
+        applyTransform(root)
+        unit.members.forEach((m) => {
+          if (m === root) return
+          m.inTray = true
+          m.ex = root.ex + (m.offX ?? 0)
+          m.ey = root.ey + (m.offY ?? 0)
+          applyTransform(m)
+        })
+      })
+    })
+
+    setTrayH(bands.reduce((n, b) => n + b.height, 0))
+    setTrayLayout(bands.map(({ key, top, height, count }) => ({ key, top, height, count })))
+  }, [stage, computeBands, applyTransform])
   // --- Refs kept in sync so the imperative handlers see fresh values --------
   const shellRef = useRef(null)
   const stageRef = useRef(stage)
@@ -161,6 +196,8 @@ export default function JigsawBoard({
   const startDragRef = useRef(null)
   const trySnapRef = useRef(null)
   const rotatePieceRef = useRef(rotatePiece)
+  const computeBandsRef = useRef(computeBands)
+  const pruneTraysRef = useRef(pruneTrays)
   const reflowTrayRef = useRef(reflowTray)
   const onFirstMoveRef = useRef(onFirstMove)
   const onCompleteRef = useRef(onComplete)
@@ -188,6 +225,14 @@ export default function JigsawBoard({
   useEffect(() => {
     reflowTrayRef.current = reflowTray
   }, [reflowTray])
+
+  useEffect(() => {
+    computeBandsRef.current = computeBands
+  }, [computeBands])
+
+  useEffect(() => {
+    pruneTraysRef.current = pruneTrays
+  }, [pruneTrays])
 
   useEffect(() => {
     onFirstMoveRef.current = onFirstMove
@@ -335,21 +380,23 @@ export default function JigsawBoard({
     startDragRef.current = startDrag
   }, [startDrag])
 
-  // Randomly scatter the given pieces around the tray band under the board.
+  // Randomly scatter the given pieces around their own tray bands under the
+  // board. Each piece stays in the tray it belongs to — shuffling never mixes
+  // your sorting between trays.
   const scatterPieces = useCallback(
     (st, pieces) => {
-      const slot = st.cell * TRAY_SCALE + TRAY_GAP
-      const trayCols = Math.max(1, Math.floor((st.width - TRAY_PAD * 2 + TRAY_GAP) / slot))
-      const rows = Math.ceil(pieces.length / trayCols)
-      const areaH = Math.max(TRAY_PAD * 2 + 20, rows * slot - TRAY_GAP + TRAY_PAD * 2)
-      const top = st.height + BOARD_TRAY_GAP
+      const { bands } = computeBands(st)
       pieces.forEach((d) => {
+        const key =
+          traysRef.current.find((t) => t.slots.includes(d.idx))?.key ?? traysRef.current[0]?.key
+        const band = bands.find((b) => b.key === key) ?? bands[0]
+        if (!band) return
         const visW = d.size * TRAY_SCALE
         const visH = d.size * TRAY_SCALE
         const xMin = TRAY_PAD
         const xMax = Math.max(xMin + 1, st.width - TRAY_PAD - visW)
-        const yMin = top + TRAY_PAD
-        const yMax = Math.max(yMin + 1, top + areaH - TRAY_PAD - visH)
+        const yMin = band.top + TRAY_PAD
+        const yMax = Math.max(yMin + 1, band.top + band.height - TRAY_PAD - visH)
         d.inTray = true
         d.rot =
           rotationRef.current && Math.random() < 0.3 ? Math.floor(Math.random() * 4) * 90 : 0
@@ -357,18 +404,45 @@ export default function JigsawBoard({
         d.ey = yMin + Math.random() * (yMax - yMin)
         applyTransform(d)
       })
-      setTrayH(areaH)
+      setTrayH(bands.reduce((n, b) => n + b.height, 0))
+      setTrayLayout(bands.map(({ key, top, height, count }) => ({ key, top, height, count })))
     },
-    [applyTransform],
+    [applyTransform, computeBands],
   )
 
   const shuffleTray = useCallback(() => {
     const st = stageRef.current
     if (!st || frozenRef.current) return
     const loose = piecesRef.current.filter((p) => !p.placed)
-    trayOrderRef.current = loose.map((p) => p.idx)
     scatterPieces(st, loose)
   }, [scatterPieces])
+
+  // Append an empty tray band below the last one, and (re)lay the trays out.
+  const addTray = useCallback(() => {
+    if (frozenRef.current || solvedRef.current || !stageRef.current) return
+    if (traysRef.current.length >= MAX_TRAYS) return
+    traysRef.current.push({ key: nextTrayKeyRef.current++, slots: [] })
+    reflowTrayRef.current()
+  }, [])
+
+  // Remove the bottom tray, folding any pieces it held into the tray above so
+  // nothing is lost. At least one tray always remains.
+  const removeTray = useCallback(() => {
+    if (frozenRef.current || solvedRef.current || !stageRef.current) return
+    const trays = traysRef.current
+    if (trays.length <= 1) return
+    const removed = trays.pop()
+    const dest = trays[trays.length - 1]
+    if (dest) {
+      dest.slots = dest.slots.concat(
+        removed.slots.filter((idx) => {
+          const p = piecesRef.current[idx]
+          return p && p.inTray
+        }),
+      )
+    }
+    reflowTrayRef.current()
+  }, [])
   // Resolve the puzzle's cover image to a full-size master canvas. If a
   // specific image was chosen, load it; otherwise (or if it's gone from the
   // library) pick a random one from the library, falling back to procedural
@@ -450,7 +524,8 @@ export default function JigsawBoard({
         offY: 0,
       }))
       piecesRef.current = pieces
-      trayOrderRef.current = pieces.map((p) => p.idx)
+      traysRef.current = [{ key: 1, slots: pieces.map((p) => p.idx) }]
+      nextTrayKeyRef.current = 2
       dragRef.current = null
 
       // The grid-patterned layer covers just the board area; tray pieces float
@@ -553,13 +628,11 @@ export default function JigsawBoard({
       if (trySnapRef.current(drag.d)) {
         setMoves((m) => m + 1)
         movesRef.current += 1
-        // Keep the tray list in sync with what is actually in the tray: after a
-        // free-form dock the merged cluster is on the board (inTray === false),
-        // so it must leave the tray list even though it may not be placed yet.
-        trayOrderRef.current = trayOrderRef.current.filter((idx) => {
-          const p = piecesRef.current[idx]
-          return p && p.inTray
-        })
+        // Keep every tray list in sync with what is actually in the trays:
+        // after a free-form dock the merged cluster is on the board
+        // (inTray === false), so it must leave the tray lists even though it
+        // may not be placed yet.
+        pruneTraysRef.current()
         reflowTrayRef.current()
         if (piecesRef.current.every((p) => p.placed)) {
           solvedRef.current = 1
@@ -569,19 +642,29 @@ export default function JigsawBoard({
         return
       }
 
-      // Dropped loose: park it in the tray or leave it floating on the board.
+      // Dropped loose: park it in the tray band it landed in, or leave it
+      // floating on the board.
       const st = stageRef.current
       const group = drag.d.group
       const ids = new Set(group ? group.map((m) => m.idx) : [drag.d.idx])
       if (st && drag.d.ey >= st.height + BOARD_TRAY_GAP) {
-        trayOrderRef.current = trayOrderRef.current
-          .filter((idx) => !ids.has(idx))
-          .concat([...ids])
+        const { bands } = computeBandsRef.current(st)
+        let target = bands.find((b) => drag.d.ey >= b.top && drag.d.ey < b.top + b.height)
+        if (!target) target = bands[bands.length - 1] // below the lowest band — keep it in the last tray
+        // A piece can live in exactly one tray, so pull it out of every tray
+        // first, then slot it into the band it landed in.
+        traysRef.current.forEach((t) => {
+          t.slots = t.slots.filter((idx) => !ids.has(idx))
+        })
+        const tray = target && traysRef.current.find((t) => t.key === target.key)
+        if (tray) tray.slots = tray.slots.concat([...ids])
         if (group) group.forEach((m) => { m.inTray = true })
         else drag.d.inTray = true
         reflowTrayRef.current()
       } else {
-        trayOrderRef.current = trayOrderRef.current.filter((idx) => !ids.has(idx))
+        traysRef.current.forEach((t) => {
+          t.slots = t.slots.filter((idx) => !ids.has(idx))
+        })
         if (group) group.forEach((m) => { m.inTray = false })
         else drag.d.inTray = false
       }
@@ -636,6 +719,24 @@ export default function JigsawBoard({
         >
           Shuffle
         </button>
+        <button
+          type="button"
+          className="btn btn--ghost"
+          onClick={addTray}
+          disabled={!ready || frozen || solved === 1 || trayLayout.length >= MAX_TRAYS}
+          title={trayLayout.length >= MAX_TRAYS ? `At most ${MAX_TRAYS} trays` : 'Add an empty sorting tray below the board'}
+        >
+          + Tray
+        </button>
+        <button
+          type="button"
+          className="btn btn--ghost"
+          onClick={removeTray}
+          disabled={!ready || frozen || solved === 1 || trayLayout.length <= 1}
+          title={trayLayout.length <= 1 ? 'At least one tray is required' : 'Remove the last tray and fold its pieces into the tray above'}
+        >
+          − Tray
+        </button>
         <button type="button" className="btn btn--ghost" onClick={onRestartRequest}>
           Restart
         </button>
@@ -658,6 +759,17 @@ export default function JigsawBoard({
               <img className="board__preview" src={previewSrc} alt="Puzzle preview" draggable={false} />
             )}
           </div>
+
+          {trayLayout.map((band, i) => (
+            <div
+              key={band.key}
+              className={`board__tray${band.count === 0 ? ' is-empty' : ''}`}
+              style={{ top: band.top, height: band.height }}
+              title={`Tray ${i + 1} — ${band.count} piece${band.count === 1 ? '' : 's'}`}
+            >
+              <span className="board__tray-label">Tray {i + 1}</span>
+            </div>
+          ))}
 
           {!ready && <div className="board__loading">Building pieces…</div>}
 

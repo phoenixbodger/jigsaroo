@@ -16,6 +16,12 @@ upload your own photos and delete ones you no longer want. Pictures are stored
 locally in the browser (localStorage), with a few built-in procedurally
 generated defaults always available.
 
+## Playing
+
+While solving, you can organise loose pieces into **sorting trays** below the
+board. Use **+ Tray** / **− Tray** to add or remove trays (up to 5, always at
+least one), and drop a piece into any tray band to park it there.
+
 ## Tech Stack
 
 - [React](https://react.dev/) 18
