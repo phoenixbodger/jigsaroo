@@ -90,6 +90,29 @@ for (const check of checks) {
   }
 }
 
+// GitHub Pages serves the app from /jigsaroo/, so the router's basename must
+// match Vite's base. Without it, location.pathname '/jigsaroo/' matches no
+// route, falls through to the '*' redirect, and rewrites the URL to the
+// domain root. Render at the deployed subpath to pin that down.
+const subpathHtml = renderToString(
+  React.createElement(
+    MemoryRouter,
+    { basename: '/jigsaroo/', initialEntries: ['/jigsaroo/'] },
+    React.createElement(App),
+  ),
+).replace(/<!--[\s\S]*?-->/g, '')
+const subpathProblems = []
+if (!subpathHtml.includes('Classic Jigsaw')) subpathProblems.push('home route did not render')
+if (!subpathHtml.includes('href="/jigsaroo/stats"')) subpathProblems.push('stats link is not prefixed')
+if (!subpathHtml.includes('href="/jigsaroo/settings"')) subpathProblems.push('settings link is not prefixed')
+if (subpathHtml.includes('href="/stats"')) subpathProblems.push('unprefixed link found')
+if (subpathProblems.length) {
+  failed += 1
+  console.log(`FAIL  subpath basename — ${subpathProblems.join('; ')}`)
+} else {
+  console.log('PASS  subpath basename')
+}
+
 // Data contract: games config drives the right setup fields.
 const classic = getGameById('classic')
 const special = getGameById('special')

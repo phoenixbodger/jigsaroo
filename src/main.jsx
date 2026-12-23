@@ -14,9 +14,13 @@ if (redirect) {
   window.history.replaceState(null, '', redirect)
 }
 
+// Vite's `base` ('/jigsaroo/' on GitHub Pages) only rewrites asset URLs, so the
+// router must be told about it too — otherwise it matches the unprefixed
+// routes against location.pathname ('/jigsaroo/…'), falls through to the '*'
+// route, and rewrites the address bar to the domain root.
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <BrowserRouter>
+    <BrowserRouter basename={import.meta.env.BASE_URL}>
       <App />
     </BrowserRouter>
   </React.StrictMode>,
