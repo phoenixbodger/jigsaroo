@@ -9,6 +9,12 @@ export const GAME_IDS = {
   special: 'special',
 }
 
+// Timer option that turns the countdown off. It rides along in the timer
+// field's options list so the setup picker offers it like any other preset;
+// the play page sees this string in `config.timer` and runs a plain elapsed
+// clock instead of a countdown.
+export const NO_TIMER = 'No timer'
+
 export const GAMES = [
   {
     id: GAME_IDS.classic,
@@ -39,7 +45,7 @@ export const GAMES = [
       {
         key: 'timer',
         label: 'Timer (min)',
-        options: [5, 10, 20],
+        options: [5, 10, 20, NO_TIMER],
         allowCustom: true,
         defaultCustom: 15,
         custom: { min: 1, max: 999, step: 1 },
@@ -85,7 +91,7 @@ export const GAMES = [
       {
         key: 'timer',
         label: 'Timer (min)',
-        options: [5, 10, 20],
+        options: [5, 10, 20, NO_TIMER],
         allowCustom: true,
         defaultCustom: 15,
         custom: { min: 1, max: 999, step: 1 },

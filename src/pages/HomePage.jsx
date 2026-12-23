@@ -5,9 +5,14 @@ import { GAMES } from '../data/games.js'
 export default function HomePage() {
   return (
     <div className="page home-page">
-      <Link className="btn btn--ghost home-page__settings" to="/settings">
-        ⚙ Settings
-      </Link>
+      <nav className="home-page__nav" aria-label="Site">
+        <Link className="btn btn--ghost" to="/stats">
+          📊 Stats
+        </Link>
+        <Link className="btn btn--ghost" to="/settings">
+          ⚙ Settings
+        </Link>
+      </nav>
 
       <header className="page__hero">
         <span className="home-page__logo" aria-hidden="true">

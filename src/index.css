@@ -496,6 +496,25 @@ a {
   color: var(--danger);
 }
 
+.timer__elapsed {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.timer__elapsed strong {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
 .play-card__actions {
   display: flex;
   flex-wrap: wrap;
@@ -608,6 +627,28 @@ a {
 
 .jps-piece.is-placed {
   cursor: default;
+}
+
+/* Hint: the pieces that connect to the last grabbed piece pulse with a warm
+   glow, while the grabbed piece (or docked cluster) gets a faint violet rim
+   so the player remembers which piece the hint was asked for. drop-shadow
+   follows the canvas silhouette, so tabs and blanks light up too. */
+.jps-piece.is-hint {
+  filter: drop-shadow(0 0 5px rgba(232, 84, 46, 0.95)) drop-shadow(0 0 12px rgba(232, 84, 46, 0.55));
+  animation: jps-hint-pulse 0.7s ease-in-out infinite alternate;
+}
+
+.jps-piece.is-hint-origin {
+  filter: drop-shadow(0 0 4px rgba(139, 92, 246, 0.9)) drop-shadow(0 0 10px rgba(139, 92, 246, 0.45));
+}
+
+@keyframes jps-hint-pulse {
+  from {
+    filter: drop-shadow(0 0 4px rgba(232, 84, 46, 0.85)) drop-shadow(0 0 9px rgba(232, 84, 46, 0.4));
+  }
+  to {
+    filter: drop-shadow(0 0 7px rgba(232, 84, 46, 1)) drop-shadow(0 0 16px rgba(232, 84, 46, 0.7));
+  }
 }
 
 .board__preview {
@@ -898,15 +939,189 @@ a {
   margin-top: 16px;
 }
 
-/* Home — settings link */
+/* Home — stats + settings links */
 .home-page {
   position: relative;
 }
 
-.home-page__settings {
+.home-page__nav {
   position: absolute;
   top: 24px;
   right: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Stats page                                                         */
+/* ------------------------------------------------------------------ */
+
+.stats-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.stats-empty p {
+  margin: 0;
+}
+
+.stats-page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.stats-overview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+}
+
+.stat-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow);
+  padding: 18px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+
+.stat-card__value {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-card__label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.stats-games {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.stats-game {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.stats-game__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.stats-game__icon {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  color: #fff;
+  font-size: 20px;
+  user-select: none;
+}
+
+.stats-game__title h3 {
+  margin: 0;
+  font-size: 17px;
+  letter-spacing: -0.01em;
+}
+
+.stats-game__title span {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.stats-game__figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.stats-game__figures dt {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.stats-game__figures dd {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-recent {
+  list-style: none;
+  margin: 14px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.stats-recent__item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 14px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 14px;
+}
+
+.stats-recent__game {
+  font-weight: 700;
+}
+
+.stats-recent__meta {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.stats-recent__result {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-recent__date {
+  font-size: 13px;
+  color: var(--muted);
+  white-space: nowrap;
 }
 
 /* ------------------------------------------------------------------ */

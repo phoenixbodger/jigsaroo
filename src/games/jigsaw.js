@@ -322,6 +322,35 @@ export function tracePath(ctx, cmds) {
   ctx.closePath()
 }
 
+// --- Connectivity ----------------------------------------------------------
+
+// Cells orthogonally adjacent (up, right, down, left) to at least one of the
+// given cells on a cols x rows grid, in a stable order. Only side-by-side
+// neighbours interlock — diagonal corners never touch — so this is exactly the
+// set of pieces that connect to a piece (or to a docked cluster of pieces).
+// The seed cells themselves are excluded, and the result is deduplicated
+// across seeds.
+export function adjoiningCells(cells, { cols, rows }) {
+  const key = (c, r) => `${c},${r}`
+  const seeds = new Set()
+  for (const cell of cells ?? []) {
+    if (cell) seeds.add(key(cell.c, cell.r))
+  }
+  const found = new Map()
+  for (const cell of cells ?? []) {
+    if (!cell) continue
+    for (const [dc, dr] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const c = cell.c + dc
+      const r = cell.r + dr
+      if (c < 0 || c >= cols || r < 0 || r >= rows) continue
+      const k = key(c, r)
+      if (seeds.has(k) || found.has(k)) continue
+      found.set(k, { c, r })
+    }
+  }
+  return [...found.values()]
+}
+
 // --- Slicing ---------------------------------------------------------------
 
 // True when the piece silhouette is a plain rectangle/square. The legacy

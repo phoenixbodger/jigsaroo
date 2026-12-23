@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
-import { getGameById } from '../data/games.js'
+import { NO_TIMER, getGameById } from '../data/games.js'
 import { getImageById } from '../data/images.js'
 import JigsawBoard from '../components/JigsawBoard.jsx'
 import { useSettings } from '../state/SettingsContext.jsx'
+import { useStats } from '../state/StatsContext.jsx'
 
 function formatTime(totalSeconds) {
   const minutes = Math.floor(totalSeconds / 60)
@@ -17,34 +18,44 @@ export default function PlayPage() {
   const game = getGameById(gameId)
   const config = location.state?.config ?? null
   const { shape: defaultShape } = useSettings()
+  const { addResult } = useStats()
 
-  const timerMinutes = config?.timer ?? 5
-  const [secondsLeft, setSecondsLeft] = useState(timerMinutes * 60)
+  // Elapsed time is the puzzle's one clock: it drives the countdown when the
+  // setup picked a timer, and simply counts up when it picked "No timer".
+  const noTimer = config?.timer === NO_TIMER
+  const timerMinutes = noTimer ? 0 : config?.timer ?? 5
+  const totalSeconds = timerMinutes * 60
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
   const [running, setRunning] = useState(false)
   const [gameKey, setGameKey] = useState(0)
   const [result, setResult] = useState(null)
 
   const runningRef = useRef(false)
-  const secondsLeftRef = useRef(secondsLeft)
+  const elapsedRef = useRef(elapsedSeconds)
   useEffect(() => {
     runningRef.current = running
   }, [running])
   useEffect(() => {
-    secondsLeftRef.current = secondsLeft
-  }, [secondsLeft])
+    elapsedRef.current = elapsedSeconds
+  }, [elapsedSeconds])
 
   useEffect(() => {
-    setSecondsLeft(timerMinutes * 60)
+    setElapsedSeconds(0)
     setResult(null)
-  }, [timerMinutes])
+  }, [timerMinutes, noTimer])
 
   useEffect(() => {
     if (!running) return undefined
     const interval = setInterval(() => {
-      setSecondsLeft((seconds) => (seconds > 0 ? seconds - 1 : 0))
+      setElapsedSeconds((seconds) => {
+        const next = seconds + 1
+        // A timed game stops the clock at the buzzer; a no-timer game keeps
+        // counting for as long as the player keeps working on the puzzle.
+        return noTimer ? next : Math.min(next, totalSeconds)
+      })
     }, 1000)
     return () => clearInterval(interval)
-  }, [running])
+  }, [running, noTimer, totalSeconds])
 
   if (!game || !config) {
     return (
@@ -62,32 +73,47 @@ export default function PlayPage() {
   // other games an explicit per-game choice wins, then the settings preference
   // supplies the default.
   const shape = game.fixedShape ?? config.shape ?? defaultShape
+  const imageLabel =
+    config.image && config.image !== 'random'
+      ? getImageById(config.image)?.name ?? 'Random'
+      : 'Random'
 
-  const timeIsUp = secondsLeft <= 0
+  const timeIsUp = !noTimer && elapsedSeconds >= totalSeconds
+  const secondsLeft = noTimer ? 0 : Math.max(0, totalSeconds - elapsedSeconds)
 
   const startTimerIfNeeded = useCallback(() => {
-    if (!runningRef.current && secondsLeftRef.current > 0) {
+    if (!runningRef.current && (noTimer || elapsedRef.current < totalSeconds)) {
       setRunning(true)
     }
-  }, [])
+  }, [noTimer, totalSeconds])
 
   const handleComplete = useCallback(
     ({ moves }) => {
+      const timeSeconds = elapsedRef.current
       setRunning(false)
-      setResult({
+      setResult({ moves, timeLabel: formatTime(timeSeconds) })
+      // Record the finished puzzle for the stats page.
+      addResult({
+        gameId: game.id,
+        pieces: config.pieces,
+        shape,
+        rotate: config.rotate !== false,
+        timer: config.timer,
+        timeSeconds,
         moves,
-        timeLabel: formatTime(timerMinutes * 60 - secondsLeftRef.current),
+        image: imageLabel,
+        at: Date.now(),
       })
     },
-    [timerMinutes],
+    [addResult, config.pieces, config.rotate, config.timer, game.id, imageLabel, shape],
   )
 
   const restart = useCallback(() => {
     setRunning(false)
-    setSecondsLeft(timerMinutes * 60)
+    setElapsedSeconds(0)
     setResult(null)
     setGameKey((key) => key + 1)
-  }, [timerMinutes])
+  }, [])
 
   return (
     <div className="page">
@@ -117,11 +143,11 @@ export default function PlayPage() {
           </div>
           <div className="summary-chip">
             <dt>Image</dt>
-            <dd>{config.image && config.image !== 'random' ? getImageById(config.image)?.name ?? 'Random' : 'Random'}</dd>
+            <dd>{imageLabel}</dd>
           </div>
           <div className="summary-chip">
             <dt>Timer</dt>
-            <dd>{config.timer} min</dd>
+            <dd>{noTimer ? NO_TIMER : `${config.timer} min`}</dd>
           </div>
         </dl>
 
@@ -132,10 +158,17 @@ export default function PlayPage() {
               : timeIsUp
                 ? "Time's up!"
                 : running
-                  ? 'Time left'
+                  ? noTimer
+                    ? 'Time elapsed'
+                    : 'Time left'
                   : 'Ready when you are'}
           </span>
-          <span className="timer__value">{formatTime(secondsLeft)}</span>
+          <span className="timer__value">{formatTime(noTimer ? elapsedSeconds : secondsLeft)}</span>
+          {!noTimer && (
+            <span className="timer__elapsed">
+              Elapsed <strong>{formatTime(elapsedSeconds)}</strong>
+            </span>
+          )}
         </div>
 
         <JigsawBoard
@@ -151,7 +184,7 @@ export default function PlayPage() {
 
         <div className="play-card__actions">
           <button type="button" className="btn btn--primary" onClick={() => setRunning((r) => !r)}>
-            {running ? 'Pause' : 'Start timer'}
+            {running ? 'Pause' : noTimer ? 'Start clock' : 'Start timer'}
           </button>
           <button type="button" className="btn btn--ghost" onClick={restart}>
             Restart

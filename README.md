@@ -21,11 +21,30 @@ uses the classic interlocking jigsaw shape, while **Square** uses plain
 squares. A **Square** preference preselects **Rectangle** for Special Pieces;
 Classic Jigsaw always uses interlocking pieces.
 
+## Stats
+
+Every puzzle you finish is recorded — the game, piece count, shape, timer
+setting, time taken and moves — and kept locally in the browser. The **Stats**
+page (`/stats`, linked from the home page) shows overall totals (puzzles
+solved, total time, average time, fastest solve), per-game personal bests, and
+your most recent solves, with a **Clear stats** button to wipe the history.
+
 ## Playing
+
+The play page clock shows both the **time left** and the **elapsed** time — they
+share one clock, so pausing the timer pauses both and the elapsed time always
+matches the solve time reported when the puzzle is completed. Choose **No
+timer** on the setup page for a relaxed game: there is no countdown and the
+board never freezes — the clock simply counts up.
 
 While solving, you can organise loose pieces into **sorting trays** below the
 board. Use **+ Tray** / **− Tray** to add or remove trays (up to 5, always at
 least one), and drop a piece into any tray band to park it there.
+
+Stuck? Grab a piece and press **Hint** — the pieces that connect to it (its
+interlocking neighbours in the solved puzzle, or the neighbours of the whole
+cluster it is docked into) glow for a few seconds, wherever they currently
+sit.
 
 ## Tech Stack
 

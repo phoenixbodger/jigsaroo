@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   MAX_CELLS,
+  adjoiningCells,
   buildTabs,
   chooseGrid,
   hash2,
@@ -16,6 +17,10 @@ const TRAY_GAP = 8
 const TRAY_SCALE = 0.7
 const BOARD_TRAY_GAP = 12
 const MAX_TRAYS = 5
+const HINT_MS = 3000
+
+// Stable map key for a solved-grid cell, matching pieces and hints by position.
+const cellKey = (c, r) => `${c},${r}`
 
 // Rotate a grid delta (in cells) by `r` quarter-turns clockwise (screen coords).
 function rotDelta(dc, dr, r) {
@@ -61,6 +66,7 @@ export default function JigsawBoard({
   const [solved, setSolved] = useState(0)
   const [moves, setMoves] = useState(0)
   const [lastGrabbed, setLastGrabbed] = useState(null)
+  const [hintOn, setHintOn] = useState(false)
 
   const wrapRef = useRef(null)
   const layerRef = useRef(null)
@@ -205,6 +211,7 @@ export default function JigsawBoard({
   const reflowTrayRef = useRef(reflowTray)
   const onFirstMoveRef = useRef(onFirstMove)
   const onCompleteRef = useRef(onComplete)
+  const hintTimerRef = useRef(0)
 
   useEffect(() => {
     frozenRef.current = frozen
@@ -245,6 +252,53 @@ export default function JigsawBoard({
   useEffect(() => {
     onCompleteRef.current = onComplete
   }, [onComplete])
+
+  // --- Hint ---------------------------------------------------------------
+  // Forget any hint highlight and stop its auto-clear timer.
+  const clearHint = useCallback(() => {
+    if (hintTimerRef.current) {
+      window.clearTimeout(hintTimerRef.current)
+      hintTimerRef.current = 0
+    }
+    piecesRef.current.forEach((p) => p.el.classList.remove('is-hint', 'is-hint-origin'))
+    setHintOn(false)
+  }, [])
+
+  // Highlight the pieces that connect to the last grabbed piece: its
+  // orthogonal neighbours in the solved grid — or the neighbours of the whole
+  // docked cluster it belongs to — wherever those pieces currently sit (tray,
+  // board or placed). The highlight fades after a few seconds.
+  const showHint = useCallback(() => {
+    const d = lastGrabbed != null ? piecesRef.current[lastGrabbed] : null
+    const st = stageRef.current
+    if (!d || !st || frozenRef.current || solvedRef.current) return
+    const group = d.group ?? [d]
+    const cells = group.map((m) => ({ c: m.c, r: m.r }))
+    const connectors = new Set(
+      adjoiningCells(cells, { cols: st.cols, rows: st.rows }).map((cell) =>
+        cellKey(cell.c, cell.r),
+      ),
+    )
+    if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current)
+    piecesRef.current.forEach((p) => {
+      p.el.classList.remove('is-hint', 'is-hint-origin')
+      if (connectors.has(cellKey(p.c, p.r))) p.el.classList.add('is-hint')
+      else if (group.includes(p)) p.el.classList.add('is-hint-origin')
+    })
+    setHintOn(true)
+    hintTimerRef.current = window.setTimeout(() => {
+      hintTimerRef.current = 0
+      clearHint()
+    }, HINT_MS)
+  }, [lastGrabbed, clearHint])
+
+  // Drop any pending hint timer when the board unmounts.
+  useEffect(
+    () => () => {
+      if (hintTimerRef.current) window.clearTimeout(hintTimerRef.current)
+    },
+    [],
+  )
 
   // Briefly animate a snap-to-grid (the transition comes from .is-snapping).
   const snapAnimate = useCallback(
@@ -362,6 +416,7 @@ export default function JigsawBoard({
       if (e.pointerType === 'mouse' && e.button !== 0) return
       const shell = shellRef.current
       if (!shell) return
+      clearHint()
       const rect = shell.getBoundingClientRect()
       dragRef.current = {
         d,
@@ -377,7 +432,7 @@ export default function JigsawBoard({
       d.el.classList.add('is-lifted')
       setLastGrabbed(d.idx)
     },
-    [setLastGrabbed],
+    [setLastGrabbed, clearHint],
   )
 
   useEffect(() => {
@@ -417,9 +472,10 @@ export default function JigsawBoard({
   const shuffleTray = useCallback(() => {
     const st = stageRef.current
     if (!st || frozenRef.current) return
+    clearHint()
     const loose = piecesRef.current.filter((p) => !p.placed)
     scatterPieces(st, loose)
-  }, [scatterPieces])
+  }, [scatterPieces, clearHint])
 
   // Append an empty tray band below the last one, and (re)lay the trays out.
   const addTray = useCallback(() => {
@@ -497,6 +553,8 @@ export default function JigsawBoard({
     const build = async () => {
       if (cancelled) return
       setReady(false)
+      clearHint()
+      setLastGrabbed(null)
       const master = await resolveMaster(cols, rows)
       if (cancelled) return
 
@@ -573,7 +631,7 @@ export default function JigsawBoard({
         shell.removeChild(layerRef.current)
       }
     }
-  }, [grid, seed, shape, scatterPieces, resolveMaster])
+  }, [grid, seed, shape, scatterPieces, resolveMaster, clearHint])
   // Global drag follow + drop handling (attached once; handlers read refs).
   useEffect(() => {
     const onMove = (e) => {
@@ -630,6 +688,7 @@ export default function JigsawBoard({
       if (!drag.moved || frozenRef.current || solvedRef.current) return
 
       if (trySnapRef.current(drag.d)) {
+        clearHint()
         setMoves((m) => m + 1)
         movesRef.current += 1
         // Keep every tray list in sync with what is actually in the trays:
@@ -690,7 +749,7 @@ export default function JigsawBoard({
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onUp)
     }
-  }, [applyTransform])
+  }, [applyTransform, clearHint])
   const boardArea = stage
     ? { width: stage.width, height: stage.height }
     : { width: '100%', height: '100%' }
@@ -714,6 +773,19 @@ export default function JigsawBoard({
           title={allowRotation ? 'Rotate the last grabbed piece' : 'Rotation is disabled for this game'}
         >
           Rotate
+        </button>
+        <button
+          type="button"
+          className={`btn btn--ghost${hintOn ? ' is-active' : ''}`}
+          onClick={showHint}
+          disabled={!ready || frozen || solved === 1 || lastGrabbed == null}
+          title={
+            lastGrabbed == null
+              ? 'Grab a piece first — Hint highlights the pieces that connect to it'
+              : 'Highlight the pieces that connect to the last grabbed piece'
+          }
+        >
+          Hint
         </button>
         <button
           type="button"

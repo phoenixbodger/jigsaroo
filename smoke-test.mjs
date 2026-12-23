@@ -12,7 +12,7 @@ const vite = await createServer({
 })
 
 const { default: App } = await vite.ssrLoadModule('/src/App.jsx')
-const { getGameById } = await vite.ssrLoadModule('/src/data/games.js')
+const { getGameById, NO_TIMER } = await vite.ssrLoadModule('/src/data/games.js')
 const { default: SetupForm } = await vite.ssrLoadModule('/src/components/SetupForm.jsx')
 
 function render(entry) {
@@ -25,11 +25,11 @@ function render(entry) {
 }
 
 const checks = [
-  { name: 'home', entry: '/', must: ['Jigsaroo', 'Classic Jigsaw', 'Special Pieces'] },
+  { name: 'home', entry: '/', must: ['Jigsaroo', 'Classic Jigsaw', 'Special Pieces', 'Stats'] },
   {
     name: 'setup classic',
     entry: '/setup/classic',
-    must: ['Classic Jigsaw', '# of Pieces', 'Timer (min)', 'Rotation', 'Image', 'Random', 'Sunset', 'Start Game'],
+    must: ['Classic Jigsaw', '# of Pieces', 'Timer (min)', 'No timer', 'Rotation', 'Image', 'Random', 'Sunset', 'Start Game'],
     mustNot: ['Shape of Pieces'],
   },
   {
@@ -49,7 +49,7 @@ const checks = [
       pathname: '/play/classic',
       state: { config: { pieces: 50, timer: 10, rotate: true } },
     },
-    must: ['Classic Jigsaw', 'Pieces', '50', 'Rotation', 'On', 'Timer', '10 min', '10:00', 'board', 'Shape', 'Regular'],
+    must: ['Classic Jigsaw', 'Pieces', '50', 'Rotation', 'On', 'Timer', '10 min', '10:00', 'Elapsed', 'board', 'Shape', 'Regular', 'Hint'],
   },
   {
     name: 'play special',
@@ -59,7 +59,17 @@ const checks = [
     },
     must: ['Special Pieces', 'Shape', 'Irregular', 'Rotation', 'Off', '100', '20 min', '20:00'],
   },
+  {
+    name: 'play classic no timer',
+    entry: {
+      pathname: '/play/classic',
+      state: { config: { pieces: 50, timer: NO_TIMER, rotate: true } },
+    },
+    must: ['Classic Jigsaw', 'Timer', 'No timer', 'Ready when you are', 'Start clock', '00:00', 'board'],
+    mustNot: ['Time left', 'Elapsed'],
+  },
   { name: 'play missing config', entry: '/play/classic', must: ['No game setup'] },
+  { name: 'stats empty', entry: '/stats', must: ['Stats', 'No puzzles solved yet', 'Pick a puzzle'] },
 ]
 
 let failed = 0
@@ -111,7 +121,8 @@ assert(
 assert(String(classic.fields[0].options) === '20,50,100', 'classic pieces options')
 assert(String(special.fields[0].options) === '20,50,100', 'special pieces options')
 assert(String(special.fields[2].options) === 'Rectangle,Irregular', 'special shape options')
-assert(String(classic.fields[2].options) === '5,10,20', 'classic timer options')
+assert(String(classic.fields[2].options) === '5,10,20,No timer', 'classic timer options')
+assert(String(special.fields[3].options) === '5,10,20,No timer', 'special timer options')
 const classicRotation = classic.fields[1]
 assert(
   classicRotation &&
@@ -157,6 +168,118 @@ assert(
   'Special Pieces keeps its own default shape without a matching preference',
 )
 
+// Stats contract: storage is SSR-safe without localStorage, the aggregation is
+// pure, and the page renders stored results once storage is available.
+const statsData = await vite.ssrLoadModule('/src/data/stats.js')
+const statsCheck = (cond, msg) => {
+  if (!cond) {
+    failed += 1
+    console.log(`FAIL  stats — ${msg}`)
+  } else {
+    console.log(`PASS  stats — ${msg}`)
+  }
+}
+statsCheck(statsData.getResults().length === 0, 'no stored stats without localStorage')
+const added = statsData.addResult({
+  gameId: 'classic',
+  pieces: 50,
+  shape: 'Regular',
+  rotate: true,
+  timer: 10,
+  timeSeconds: 125,
+  moves: 40,
+  image: 'Sunset',
+  at: 1766400000000,
+})
+statsCheck(
+  added.gameId === 'classic' && added.timeSeconds === 125 && added.moves === 40,
+  'addResult returns a normalised entry without storage',
+)
+statsCheck(statsData.clearStats() === undefined, 'clearStats is callable without localStorage')
+statsCheck(
+  statsData.formatDuration(0) === '00:00' &&
+    statsData.formatDuration(65) === '01:05' &&
+    statsData.formatDuration(3725) === '1:02:05',
+  'durations format as MM:SS and H:MM:SS',
+)
+statsCheck(
+  statsData.formatDate(new Date(2026, 11, 22, 12, 0, 0).getTime()) === '22 Dec 2026',
+  'dates format as day month year',
+)
+const sampleResults = [
+  { gameId: 'classic', pieces: 50, shape: 'Regular', timer: 10, timeSeconds: 200, moves: 50, at: 1000 },
+  { gameId: 'classic', pieces: 50, shape: 'Regular', timer: 10, timeSeconds: 100, moves: 30, at: 3000 },
+  {
+    gameId: 'special',
+    pieces: 100,
+    shape: 'Irregular',
+    timer: NO_TIMER,
+    timeSeconds: 400,
+    moves: 80,
+    at: 2000,
+  },
+]
+const summary = statsData.summarizeResults(sampleResults, 2)
+statsCheck(summary.totalGames === 3, 'summary counts every solve')
+statsCheck(
+  summary.totalSeconds === 700 && summary.averageSeconds === 233,
+  'summary totals and averages time',
+)
+statsCheck(
+  summary.fastest && summary.fastest.timeSeconds === 100,
+  'summary tracks the fastest solve',
+)
+statsCheck(
+  summary.byGame.classic?.count === 2 &&
+    summary.byGame.classic.bestSeconds === 100 &&
+    summary.byGame.classic.averageSeconds === 150 &&
+    summary.byGame.classic.bestMoves === 30 &&
+    summary.byGame.special?.bestSeconds === 400,
+  'summary keeps per-game bests',
+)
+statsCheck(
+  summary.recent.length === 2 && summary.recent[0].at === 3000 && summary.recent[1].at === 2000,
+  'recent solves are newest first and limited',
+)
+statsCheck(
+  statsData.summarizeResults([]).totalGames === 0 &&
+    statsData.summarizeResults([]).recent.length === 0,
+  'empty results summarise to zero',
+)
+
+// Give the SSR render a localStorage shim so the stats page sees stored
+// results — the normal route checks above deliberately run without storage.
+const memoryStore = new Map()
+globalThis.localStorage = {
+  getItem: (key) => (memoryStore.has(key) ? memoryStore.get(key) : null),
+  setItem: (key, value) => memoryStore.set(key, String(value)),
+  removeItem: (key) => memoryStore.delete(key),
+}
+statsData.addResult({ ...sampleResults[0], image: 'Sunset' })
+statsData.addResult(sampleResults[1])
+statsData.addResult(sampleResults[2])
+statsCheck(statsData.getResults().length === 3, 'results persist through localStorage')
+const statsHtml = render('/stats')
+statsCheck(
+  statsHtml.includes('Puzzles solved') &&
+    statsHtml.includes('11:40') &&
+    statsHtml.includes('03:53') &&
+    statsHtml.includes('Classic Jigsaw') &&
+    statsHtml.includes('2 solved') &&
+    statsHtml.includes('Special Pieces') &&
+    statsHtml.includes('Recent solves') &&
+    statsHtml.includes('Clear stats') &&
+    statsHtml.includes('No timer'),
+  'stats page renders stored results',
+)
+statsCheck(
+  !statsHtml.includes('No puzzles solved yet'),
+  'populated stats page hides the empty state',
+)
+statsData.clearStats()
+statsCheck(statsData.getResults().length === 0, 'clearStats removes stored results')
+delete globalThis.localStorage
+
 // Jigsaw engine contract.
 const jigsaw = await vite.ssrLoadModule('/src/games/jigsaw.js')
 const engine = (cond, msg) => {
@@ -176,6 +299,24 @@ engine(g100 && g100.cells === 100, 'chooseGrid(100) is exact')
 const g75 = jigsaw.chooseGrid(75)
 engine(g75 && g75.cells >= 75 && g75.cells - 75 <= 12, 'chooseGrid(75) rounds up near target')
 engine(jigsaw.chooseGrid(jigsaw.MAX_CELLS + 1) == null, 'chooseGrid rejects oversized counts')
+
+// Hint connectivity: a piece only connects to its orthogonal grid neighbours.
+const cellsKey = (cells) => cells.map((cell) => `${cell.c},${cell.r}`).join('|')
+const hintCentre = jigsaw.adjoiningCells([{ c: 4, r: 2 }], { cols: 10, rows: 6 })
+engine(
+  cellsKey(hintCentre) === '4,1|5,2|4,3|3,2',
+  'interior piece connects to its four orthogonal neighbours',
+)
+const hintCorner = jigsaw.adjoiningCells([{ c: 0, r: 0 }], { cols: 3, rows: 3 })
+engine(cellsKey(hintCorner) === '1,0|0,1', 'corner piece connects to two neighbours')
+const hintCluster = jigsaw.adjoiningCells([{ c: 0, r: 0 }, { c: 1, r: 0 }], {
+  cols: 3,
+  rows: 3,
+})
+engine(
+  cellsKey(hintCluster) === '0,1|2,0|1,1',
+  'docked cluster connects to shared outside neighbours once',
+)
 
 const tabs = jigsaw.buildTabs(10, 6, 7)
 engine(tabs.horizontal.length === 6 && tabs.horizontal[0].length === 9, 'tab grid horizontal shape')
